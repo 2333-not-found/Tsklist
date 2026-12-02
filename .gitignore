@@ -1,0 +1,8 @@
+node_modules/
+.pnpm-store/
+dist/
+.tmp/
+.tools/
+data/
+.env
+*.log

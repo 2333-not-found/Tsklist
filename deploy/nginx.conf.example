@@ -1,0 +1,32 @@
+# nginx 反代到 Node 服务（Node 同时托管前端 dist 和 /api）
+# 树莓派上访问 http://<pi>/tsklist/
+server {
+    listen 80;
+    server_name _;
+
+    # 没有斜杠时补上，保证 ./assets 和相对 API 路径解析正确
+    location = /tsklist {
+        return 301 /tsklist/;
+    }
+
+    location /tsklist/ {
+        proxy_pass http://127.0.0.1:3000/;
+        proxy_http_version 1.1;
+        proxy_set_header Host $host;
+        proxy_set_header X-Real-IP $remote_addr;
+        proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+        proxy_set_header X-Forwarded-Proto $scheme;
+
+        # 附件上传（Node 侧限制 25MB，这里留一点余量）
+        client_max_body_size 30m;
+    }
+
+    gzip on;
+    gzip_vary on;
+    gzip_min_length 1024;
+    gzip_comp_level 5;
+    gzip_types text/plain text/css application/javascript application/json image/svg+xml application/manifest+json;
+}
+
+# 如果直接开 HTTPS，把上面 server 改成 443 + ssl_certificate，
+# 并在 Node 的环境变量里设置 COOKIE_SECURE=1（Cookie 会带 Secure）。

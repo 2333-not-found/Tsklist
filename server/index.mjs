@@ -42,6 +42,13 @@ const secureCookie = process.env.COOKIE_SECURE === '1';
 const PRIMARY_USERNAME = process.env.PRIMARY_USERNAME ?? '2333';
 const PRIMARY_PASSWORD = process.env.PRIMARY_PASSWORD ?? '123456';
 
+if (!process.env.PRIMARY_PASSWORD) {
+  console.warn('[security] 未设置 PRIMARY_PASSWORD，新库将使用默认密码 123456，登录后请立即修改');
+}
+if (!process.env.DB_PASSWORD) {
+  console.warn('[security] 未设置 DB_PASSWORD，正在使用默认数据库密码');
+}
+
 const MIME = {
   '.html': 'text/html; charset=utf-8',
   '.js': 'text/javascript; charset=utf-8',

@@ -1,0 +1,17 @@
+[Unit]
+Description=Tsklist (Node + MariaDB)
+After=network.target mariadb.service
+
+[Service]
+Type=simple
+User=pi
+WorkingDirectory=/opt/tsklist
+EnvironmentFile=/opt/tsklist/.env
+ExecStart=/usr/bin/node server/index.mjs
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

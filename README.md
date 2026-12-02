@@ -189,36 +189,34 @@ CREATE USER 'tsklist'@'127.0.0.1' IDENTIFIED BY '<强密码>';
 GRANT ALL PRIVILEGES ON tsklist.* TO 'tsklist'@'127.0.0.1';
 ```
 
-开发机上构建，然后把 `dist/`、`server/`、`package.json`、`pnpm-lock.yaml`、`.env` 拷到板子：
+完整步骤（含 git clone、Windows 构建、scp、systemd、nginx、更新、备份、
+故障排查）见 **[deploy/README.md](deploy/README.md)**，模板文件：
+
+- `deploy/tsklist.service`：systemd 单元
+- `deploy/nginx.conf.example`：把 `/tsklist/` 反代到 `127.0.0.1:3000`
+
+最短流程：
 
 ```bash
+# 树莓派：拿代码、装运行依赖、写 .env
+sudo mkdir -p /opt/tsklist && sudo chown "$USER":"$USER" /opt/tsklist
+git clone https://github.com/2333-not-found/Tsklist.git /opt/tsklist
+cd /opt/tsklist && sudo npm i -g pnpm && pnpm install --prod
+cp .env.example .env && nano .env && chmod 600 .env
+
+# Windows：构建后把 dist 拷过去
 pnpm build
-scp -r dist server package.json pnpm-lock.yaml pi:/opt/tsklist/
-# 板子上：
-cd /opt/tsklist && pnpm install --prod
-node --env-file=.env server/index.mjs
+scp -r dist/* pi@raspberrypi.local:/opt/tsklist/dist/
+
+# 树莓派：常驻 + 反代
+sudo cp deploy/tsklist.service /etc/systemd/system/
+sudo systemctl daemon-reload && sudo systemctl enable --now tsklist
+sudo cp deploy/nginx.conf.example /etc/nginx/sites-available/tsklist
+sudo ln -s /etc/nginx/sites-available/tsklist /etc/nginx/sites-enabled/tsklist
+sudo nginx -t && sudo systemctl reload nginx
 ```
 
-systemd 示例（`/etc/systemd/system/tsklist.service`）：
-
-```ini
-[Unit]
-Description=Tsklist
-After=network.target mariadb.service
-
-[Service]
-WorkingDirectory=/opt/tsklist
-EnvironmentFile=/opt/tsklist/.env
-ExecStart=/usr/bin/node server/index.mjs
-Restart=always
-User=pi
-
-[Install]
-WantedBy=multi-user.target
-```
-
-nginx 用 `deploy/nginx.conf.example` 把 `/tsklist/` 反代到 `127.0.0.1:3000`，
-访问 `http://<pi>/tsklist/`。
+然后访问 `http://<pi>/tsklist/`。
 
 性能：
 

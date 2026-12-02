@@ -162,7 +162,7 @@ func withSecurityHeaders(next http.Handler) http.Handler {
 func loadConfig(exeDir string) Config {
 	dataDir := os.Getenv("DATA_DIR")
 	if dataDir == "" {
-		dataDir = filepath.Join(exeDir, ".data")
+		dataDir = filepath.Join(exeDir, "data")
 	} else if !filepath.IsAbs(dataDir) {
 		dataDir = filepath.Join(exeDir, dataDir)
 	}

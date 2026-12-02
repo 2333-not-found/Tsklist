@@ -2,7 +2,7 @@ node_modules/
 .pnpm-store/
 /dist/
 release/
-.data/
+data/
 server-go/web/dist/*
 !server-go/web/dist/placeholder.txt
 .tmp/

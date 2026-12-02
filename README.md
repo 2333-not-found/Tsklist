@@ -6,11 +6,11 @@
 - 后端：Go（标准库 `net/http`），SQLite 单文件数据库。
 - 目标产物：`windows/amd64`、`linux/arm64`（树莓派 aarch64，`CGO_ENABLED=0` 静态链接）、
   `linux/amd64`（本地/服务器）。
-- 运行时不依赖 Node、MariaDB、Docker；数据全部在可执行文件旁边的 `.data/` 里。
+- 运行时不依赖 Node、MariaDB、Docker；数据全部在可执行文件旁边的 `data/` 里。
 
 > 为什么不是 MySQL：MySQL/MariaDB 的服务器是独立进程，没法静态嵌进单文件可执行程序。
 > 想要"单文件 + 免安装数据库 + 方便备份"，SQLite 是标准答案：所有数据就是
-> `.data/data.db` 一个文件（附件另存 `.data/files/`）。
+> `data/data.db` 一个文件（附件另存 `data/files/`）。
 
 ## 快速开始
 
@@ -39,7 +39,7 @@ pnpm test       # 46 个前端用例
 
 ```bash
 cd server-go
-DATA_DIR=../.data go run .
+DATA_DIR=../data go run .
 ```
 
 ### 构建发布包
@@ -68,7 +68,7 @@ Linux 产物是 `CGO_ENABLED=0` 的静态二进制，不依赖 glibc 之外的�
 <exe 所在目录>/
   tsklist-...            可执行文件
   .env                   可选配置
-  .data/
+  data/
     data.db              SQLite 数据库（用户、字段、任务、偏好、附件元数据）
     files/
       <32位hex>          附件内容，文件名就是附件 id
@@ -76,7 +76,7 @@ Linux 产物是 `CGO_ENABLED=0` 的静态二进制，不依赖 glibc 之外的�
 
 - 附件**重名不会冲突**：磁盘名用随机 id，原始文件名存在数据库的 `attachments.name` 里，
   下载/预览时再还原成原名。
-- 备份：停掉程序，直接拷整个 `.data/` 即可（SQLite 使用 `journal_mode=DELETE`，
+- 备份：停掉程序，直接拷整个 `data/` 即可（SQLite 使用 `journal_mode=DELETE`，
   没有常驻 WAL 文件）。
 - 也可以用 `DATA_DIR` 指定别的位置。
 
@@ -90,7 +90,7 @@ Linux 产物是 `CGO_ENABLED=0` 的静态二进制，不依赖 glibc 之外的�
 ```ini
 PORT=3000
 HOST=127.0.0.1
-# DATA_DIR=./.data
+# DATA_DIR=./data
 PRIMARY_USERNAME=2333
 PRIMARY_PASSWORD=123456
 SESSION_DAYS=30
@@ -203,7 +203,7 @@ sudo systemctl daemon-reload && sudo systemctl enable --now tsklist
 # 3. nginx 把 /tsklist/ 反代到 127.0.0.1:3000
 ```
 
-更新时直接替换二进制并重启服务；数据在 `.data/` 里不受影响。
+更新时直接替换二进制并重启服务；数据在 `data/` 里不受影响。
 
 ## 安全
 

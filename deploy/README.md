@@ -1,152 +1,100 @@
-# 树莓派部署（MariaDB 11.8.9 + Node + nginx）
+# 树莓派部署（单文件二进制 + nginx）
 
-目标结构：
-
-```
-浏览器 ──http://<pi>/tsklist/──► nginx ──► 127.0.0.1:3000 (Node)
-                                              ├── dist/ 前端静态文件
-                                              ├── /api  JSON 接口
-                                              └── data/uploads/ 附件
-MariaDB 11.8.9（本机 3306）◄── Node 通过 127.0.0.1 连接
-```
-
-Node 同时托管前端和 API，所以**不需要**再单独装静态服务器。前端构建在开发机上完成。
+目标：把 `release/tsklist-linux-arm64` 拷到树莓派，`systemd` 常驻，nginx 反代到
+`/tsklist/`。**不需要 Node、MariaDB、Docker**，所有数据在二进制旁边的 `.data/`。
 
 ## 0. 前提
 
-树莓派上：
-
-- Raspberry Pi OS（64 位），已装 MariaDB 11.8.9。
-- Node.js 22+（Vite 构建不在板子上跑，但运行时建议 22 LTS）。
+- 树莓派 64 位系统（aarch64）。
 - nginx。
-- 能用 SSH 从 Windows 登录，例如 `pi@raspberrypi.local`。
+- 能从 Windows SSH 登录，例如 `pi@raspberrypi.local`。
 
-```bash
-# Node 22（如果还没装）
-curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
-sudo apt install -y nodejs nginx unzip
+## 1. 在 Windows 上构建
 
-node -v
-mysql --version
+需要 Go 1.26+（脚本会优先找 `.tools/go/bin/go.exe`，再找 PATH 里的 `go`）：
+
+```powershell
+pnpm install
+pnpm release
 ```
 
-## 1. 建数据库和账号
+产物：
 
-在树莓派上：
-
-```sql
-CREATE DATABASE tsklist CHARACTER SET utf8mb4 COLLATE utf8mb4_unicode_ci;
-CREATE USER 'tsklist'@'localhost' IDENTIFIED BY '换成强密码';
-CREATE USER 'tsklist'@'127.0.0.1' IDENTIFIED BY '换成强密码';
-GRANT ALL PRIVILEGES ON tsklist.* TO 'tsklist'@'localhost';
-GRANT ALL PRIVILEGES ON tsklist.* TO 'tsklist'@'127.0.0.1';
-FLUSH PRIVILEGES;
+```
+release/tsklist-windows-amd64.exe
+release/tsklist-linux-arm64        ← 树莓派用这个
+release/tsklist-linux-amd64
 ```
 
-表不用手动建，Node 启动时按 `CREATE TABLE IF NOT EXISTS` 自动创建。
+Linux 产物用 `CGO_ENABLED=0` 构建，是静态二进制，不装任何运行时依赖。
 
-## 2. 在树莓派上拿代码
-
-仓库是公开的，直接 clone：
+## 2. 拷到树莓派
 
 ```bash
 sudo mkdir -p /opt/tsklist
 sudo chown -R "$USER":"$USER" /opt/tsklist
-git clone https://github.com/2333-not-found/Tsklist.git /opt/tsklist
-cd /opt/tsklist
 ```
-
-> `dist/`、`.env`、`data/` 都不在仓库里（.gitignore 已排除），下一步单独放。
-
-装运行依赖（会按 lockfile 安装；`--prod` 不装测试/构建工具）：
-
-```bash
-sudo npm install -g pnpm
-pnpm install --prod
-```
-
-## 3. 在 Windows 上构建前端，再拷到树莓派
-
-在开发机项目根目录：
 
 ```powershell
-pnpm build
-
-# 远端先建好目录
-ssh pi@raspberrypi.local "mkdir -p /opt/tsklist/dist"
-
-# 拷构建产物（scp 在 Windows 10+ 自带；没有就用 WinSCP）
-scp -r dist/* pi@raspberrypi.local:/opt/tsklist/dist/
+scp release/tsklist-linux-arm64 pi@raspberrypi.local:/opt/tsklist/
+scp .env.example pi@raspberrypi.local:/opt/tsklist/
 ```
 
-如果 `dist/` 里还有旧文件，先 `ssh ... "rm -rf /opt/tsklist/dist/*"` 再拷，避免残留旧 hash 资源。
-
-## 4. 配置 .env
-
-在树莓派上：
-
 ```bash
+ssh pi@raspberrypi.local
 cd /opt/tsklist
+chmod +x tsklist-linux-arm64
 cp .env.example .env
 nano .env
 chmod 600 .env
 ```
 
-至少改这几项：
+`.env` 关键项：
 
 ```ini
 PORT=3000
 HOST=127.0.0.1
-
-DB_HOST=127.0.0.1
-DB_PORT=3306
-DB_USER=tsklist
-DB_PASSWORD=和上面 SQL 一致的强密码
-DB_NAME=tsklist
-
-SESSION_DAYS=30
 PRIMARY_USERNAME=2333
-PRIMARY_PASSWORD=首次启动时给 2333 的密码（登录后马上改）
-COOKIE_SECURE=0        # 上 HTTPS 后改成 1
+PRIMARY_PASSWORD=首次登录密码（登录后立刻改）
+COOKIE_SECURE=0
 ```
 
-说明：
+数据目录默认是 `/opt/tsklist/.data/`；要放别处就设 `DATA_DIR`。
 
-- `PRIMARY_PASSWORD` 只在 `2333` 这个账号**不存在**时用于创建；之后改密码走界面。
-- 服务每次启动会删除 `2333` 以外的账号（旧多用户库收口用）。
-- `.env` 里是数据库密码，**不要提交、不要放进 git**。
-
-## 5. 先手工跑一次
+## 3. 先手工跑一次
 
 ```bash
 cd /opt/tsklist
-node server/index.mjs
+./tsklist-linux-arm64
 ```
 
-另开一个 SSH 窗口：
+另开窗口：
 
 ```bash
 curl -I http://127.0.0.1:3000/
-# 200，且返回 git.html
 ```
 
-浏览器访问 `http://<树莓派IP>:3000/` 应该能看到登录页（这只用于本机验证，
-正式入口走 nginx 的 `/tsklist/`）。按 Ctrl+C 停掉。
+浏览器访问 `http://<树莓派IP>:3000/` 验证登录。Ctrl+C 停掉。
 
-## 6. systemd 常驻
+第一次启动会创建：
 
-仓库里有模板 `deploy/tsklist.service`：
+```
+.data/data.db
+.data/files/
+```
+
+## 4. systemd
 
 ```bash
 sudo cp deploy/tsklist.service /etc/systemd/system/tsklist.service
-sudo nano /etc/systemd/system/tsklist.service   # 改 User=pi 为实际用户
+sudo nano /etc/systemd/system/tsklist.service   # 改 User=pi 和二进制路径
 sudo systemctl daemon-reload
 sudo systemctl enable --now tsklist
 sudo systemctl status tsklist
 sudo journalctl -u tsklist -f
 ```
 
-## 7. nginx 二级目录反代
+## 5. nginx 二级目录
 
 ```bash
 sudo cp deploy/nginx.conf.example /etc/nginx/sites-available/tsklist
@@ -161,84 +109,75 @@ sudo systemctl reload nginx
 http://<树莓派IP>/tsklist/
 ```
 
-nginx 里的 `proxy_pass http://127.0.0.1:3000/;` 末尾的 `/` 会把 `/tsklist/` 前缀剥掉，
-Node 仍然按 `/` 和 `/api/...` 处理；前端 `base: './'` 和相对 API 路径会跟着 `/tsklist/` 走。
+`proxy_pass http://127.0.0.1:3000/;` 末尾的 `/` 会剥掉 `/tsklist/` 前缀；前端资源用相对路径，
+二进制按 `/` 和 `/api/...` 提供，不需要额外配置。
 
-## 8. 登录并改密码
-
-- 账号：`2333`
-- 密码：第 4 步 `.env` 里的 `PRIMARY_PASSWORD`
-- 登录后点右上角账户按钮 → **修改密码**。
-
-**如果首次用的是 `123456`，登录后第一件事就是改掉。** 仓库是公开的，默认口令等于公开口令。
-
-## 9. 更新版本
-
-开发机：
+## 6. 更新
 
 ```powershell
-git push
-pnpm build
-ssh pi@raspberrypi.local "rm -rf /opt/tsklist/dist/*"
-scp -r dist/* pi@raspberrypi.local:/opt/tsklist/dist/
+pnpm release
+scp release/tsklist-linux-arm64 pi@raspberrypi.local:/opt/tsklist/
 ```
 
-树莓派：
-
 ```bash
-cd /opt/tsklist
-git pull
-pnpm install --prod        # 只有依赖变化时才需要
+ssh pi@raspberrypi.local
 sudo systemctl restart tsklist
 ```
 
-数据库表结构目前靠 `CREATE TABLE IF NOT EXISTS`；以后加列/改表需要手动写 SQL 或加迁移脚本，
-不要指望自动迁移。
+`.data/` 不受影响。数据库表结构目前靠 `CREATE TABLE IF NOT EXISTS`；如果以后改了表结构，
+需要手动 SQL 或额外的迁移步骤。
 
-## 10. 备份
+## 7. 备份
 
 ```bash
-# 数据库
-mysqldump -u tsklist -p tsklist > ~/tsklist-$(date +%F).sql
-
-# 附件
-tar czf ~/tsklist-uploads-$(date +%F).tgz -C /opt/tsklist data/uploads
+# 最稳妥：停服务再拷，保证 data.db 一致
+sudo systemctl stop tsklist
+tar czf ~/tsklist-$(date +%F).tgz -C /opt/tsklist .data
+sudo systemctl start tsklist
 ```
 
-建议把这两个文件定期拉到别的机器。
+`.data/data.db` 是普通 SQLite 文件，`.data/files/` 是附件；整个目录复制即可迁移到新机器。
 
-## 11. HTTPS（强烈建议）
-
-用 certbot 或现有证书配置 443；然后：
+在线备份也可以用：
 
 ```bash
-# /opt/tsklist/.env
+sqlite3 /opt/tsklist/.data/data.db ".backup '/tmp/tsklist-$(date +%F).db'"
+```
+
+（需要装 `sqlite3` 命令行；程序本身不需要它。）
+
+## 8. HTTPS
+
+nginx 配好 443 后，把 `.env` 改为：
+
+```ini
 COOKIE_SECURE=1
-
-sudo systemctl restart tsklist
-sudo systemctl reload nginx
 ```
 
-`COOKIE_SECURE=1` 时 Cookie 带 `Secure`，必须走 HTTPS，否则登录会话不会保存。
+然后 `sudo systemctl restart tsklist`。否则浏览器不会保存 Secure Cookie，表现为登录后又回登录页。
 
-## 12. 常见问题
+## 9. 常见问题
 
 | 现象 | 排查 |
 | --- | --- |
-| 502 Bad Gateway | `systemctl status tsklist`、`journalctl -u tsklist`，确认 3000 在监听 |
-| 登录后立刻又回登录页 | 是否 HTTPS 但 `COOKIE_SECURE=0`，或反代路径/域名不一致 |
-| 上传附件 413 | nginx `client_max_body_size 30m`；Node 自身限制 25MB |
-| 数据库连接失败 | `.env` 的账号/密码、`127.0.0.1` 用户是否授权、MariaDB 是否在跑 |
-| 附件保存失败 | `/opt/tsklist/data/uploads` 是否属于运行用户、可写 |
-| 页面白屏/资源 404 | `dist/` 是否拷全；`/tsklist` 是否被 301 到 `/tsklist/` |
-| 端口 3000 外网可访问 | 应只监听 `127.0.0.1`，用防火墙挡住 3000，只放 80/443 |
+| 服务启动即退出 | `journalctl -u tsklist`；`.data/` 是否可写、端口是否被占用 |
+| 502 | 二进制没在 3000 监听，或 systemd 用户名/路径不对 |
+| 登录后又回登录页 | HTTPS 配了但 `COOKIE_SECURE=0`（或反过来） |
+| 上传 413 | nginx `client_max_body_size 30m`；程序限制 25MB |
+| 附件保存失败 | `.data/files/` 是否属于服务用户、可写 |
+| 页面 404 | 构建时 `dist/` 是否被嵌进去；重新 `pnpm release` |
+| 忘记密码 | 停服务，删掉 `.data/data.db` 会清空全部数据；不想清空就手动改库或先备份再重置 |
 
-## 13. 安全检查清单
+## 10. Windows 便携使用
+
+把 `tsklist-windows-amd64.exe` 放到任意目录，双击/命令行运行；数据在同目录 `.data/`。
+想换端口就在旁边放 `.env` 写 `PORT=...`。备份整个目录（或只拷 `.data/`）即可。
+
+## 11. 安全检查清单
 
 - [ ] 已把 `2333` 的密码从 `123456` 改掉。
-- [ ] `DB_PASSWORD` 不是 `tsklist`，数据库只监听本机。
-- [ ] `.env` 权限 600，且从未提交到 git。
-- [ ] 3000 端口没有暴露到公网。
+- [ ] `.env` 权限 600，没有提交到 git（`.gitignore` 已排除）。
+- [ ] 3000 端口只监听 `127.0.0.1`，公网只开 80/443。
 - [ ] 已上 HTTPS，`COOKIE_SECURE=1`。
-- [ ] 定期备份数据库和 `data/uploads/`。
-- [ ] 没有在仓库里放 API key、token、私钥（当前审计结果：无）。
+- [ ] 定期备份 `.data/`。
+- [ ] 仓库里没有 API key、token、私钥（当前审计：无）。

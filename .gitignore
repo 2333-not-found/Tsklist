@@ -1,6 +1,10 @@
 node_modules/
 .pnpm-store/
-dist/
+/dist/
+release/
+.data/
+server-go/web/dist/*
+!server-go/web/dist/placeholder.txt
 .tmp/
 .tools/
 data/

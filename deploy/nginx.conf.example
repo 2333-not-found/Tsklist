@@ -1,4 +1,4 @@
-# nginx 反代到 Node 服务（Node 同时托管前端 dist 和 /api）
+# nginx 反代到 Tsklist 单文件服务（它同时托管前端和 /api）
 # 树莓派上访问 http://<pi>/tsklist/
 server {
     listen 80;
@@ -17,7 +17,7 @@ server {
         proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
         proxy_set_header X-Forwarded-Proto $scheme;
 
-        # 附件上传（Node 侧限制 25MB，这里留一点余量）
+        # 附件上传（程序侧限制 25MB，这里留一点余量）
         client_max_body_size 30m;
     }
 

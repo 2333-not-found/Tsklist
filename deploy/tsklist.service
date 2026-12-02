@@ -1,13 +1,13 @@
 [Unit]
-Description=Tsklist (Node + MariaDB)
-After=network.target mariadb.service
+Description=Tsklist (single binary)
+After=network.target
 
 [Service]
 Type=simple
 User=pi
 WorkingDirectory=/opt/tsklist
-EnvironmentFile=/opt/tsklist/.env
-ExecStart=/usr/bin/node server/index.mjs
+EnvironmentFile=-/opt/tsklist/.env
+ExecStart=/opt/tsklist/tsklist-linux-arm64
 Restart=always
 RestartSec=3
 NoNewPrivileges=true

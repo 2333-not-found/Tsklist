@@ -361,9 +361,14 @@ export default function App({ initialMode = 'light' }: AppProps) {
                   startIcon={<FilterAltOutlinedIcon />}
                   aria-label="筛选"
                   onClick={(event) => setFilterAnchor(event.currentTarget)}
-                  sx={{ minWidth: 0 }}
+                  sx={{
+                    minWidth: 0,
+                    '& .MuiButton-startIcon': { mr: { xs: 0, sm: 1 } },
+                  }}
                 >
-                  筛选{filters.length > 0 ? ` (${filters.length})` : ''}
+                  <Box component="span" sx={{ display: { xs: 'none', sm: 'inline' } }}>
+                    筛选{filters.length > 0 ? ` (${filters.length})` : ''}
+                  </Box>
                 </Button>
                 <TextField
                   select
@@ -381,7 +386,7 @@ export default function App({ initialMode = 'light' }: AppProps) {
                       return id ? (fields.find((field) => field.id === id)?.label ?? '') : '排序';
                     },
                   }}
-                  sx={{ minWidth: 120 }}
+                  sx={{ minWidth: { xs: 96, sm: 120 } }}
                 >
                   <MenuItem value="">排序</MenuItem>
                   {fields

@@ -1,9 +1,12 @@
 import DragIndicatorIcon from '@mui/icons-material/DragIndicator';
 import Box from '@mui/material/Box';
+import Button from '@mui/material/Button';
 import ButtonBase from '@mui/material/ButtonBase';
 import Divider from '@mui/material/Divider';
+import MenuItem from '@mui/material/MenuItem';
 import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
+import TextField from '@mui/material/TextField';
 import ToggleButton from '@mui/material/ToggleButton';
 import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import Tooltip from '@mui/material/Tooltip';
@@ -48,6 +51,15 @@ const BAR_HEIGHT = 26;
 const LABEL_WIDTH = 200;
 const WEEKDAY = ['日', '一', '二', '三', '四', '五', '六'];
 const ORDER_MIME = 'application/x-tsklist-order';
+const FADE_DAYS = 6;
+
+type SpanUnit = 'day' | 'week' | 'month';
+
+const SPAN_UNITS: Record<SpanUnit, { label: string; days: number }> = {
+  day: { label: '天', days: 1 },
+  week: { label: '周', days: 7 },
+  month: { label: '月', days: 30 },
+};
 
 /** 时间颗粒度：每天占多少像素 */
 const SCALES: Record<GanttScale, { pxPerDay: number; label: string }> = {
@@ -146,11 +158,13 @@ export function GanttView({
   const scrollRef = useRef<HTMLDivElement>(null);
   const [viewportWidth, setViewportWidth] = useState(0);
   const [scale, setScale] = useState<GanttScale>('day');
+  const [spanAmount, setSpanAmount] = useState('');
+  const [spanUnit, setSpanUnit] = useState<SpanUnit>('day');
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dropHint, setDropHint] = useState<{ rowId: string; dayIndex: number } | null>(null);
   const [orderHint, setOrderHint] = useState<{ targetId: string; after: boolean } | null>(null);
   const today = useMemo(() => startOfDay(new Date()), []);
-  const pxPerDay = SCALES[scale].pxPerDay;
+  const basePxPerDay = SCALES[scale].pxPerDay;
 
   const statusOptions = useMemo(() => statusOptionsOf(fields), [fields]);
   const taskById = useMemo(() => new Map(tasks.map((task) => [task.id, task])), [tasks]);
@@ -159,29 +173,46 @@ export function GanttView({
     const entries = tasks.map((task) => {
       const start = parseDateTime(task.values[FIELD_IDS.start]);
       const due = parseDateTime(task.values[FIELD_IDS.due]);
-      // 甘特图需要完整的时间跨度；只有一端时间的任务进“未排期”
-      if (!start || !due) return { task, start: null as Date | null, end: null as Date | null };
-      return { task, start, end: due >= start ? due : start };
+      return { task, start, due: due && start && due < start ? start : due };
     });
     return {
-      scheduled: entries.filter((entry) => entry.start && entry.end),
-      unscheduled: entries.filter((entry) => !entry.start || !entry.end),
+      // 只要有一端日期就画在时间轴上；缺失的一端用渐隐的开放端表示
+      scheduled: entries.filter((entry) => entry.start || entry.due),
+      unscheduled: entries.filter((entry) => !entry.start && !entry.due),
     };
   }, [tasks]);
 
+  const spanDays = useMemo(() => {
+    const amount = Number(spanAmount);
+    if (!spanAmount || !Number.isFinite(amount) || amount < 1) return null;
+    return Math.min(3650, Math.round(amount * SPAN_UNITS[spanUnit].days));
+  }, [spanAmount, spanUnit]);
+
   const range = useMemo(() => {
-    const dates = scheduled.flatMap((entry) => [entry.start!, entry.end!]);
+    const dates = scheduled.flatMap((entry) =>
+      [entry.start, entry.due].filter((date): date is Date => Boolean(date)),
+    );
     const earliest = dates.length
       ? new Date(Math.min(...dates.map((date) => date.getTime())))
       : today;
     const latest = dates.length
       ? new Date(Math.max(...dates.map((date) => date.getTime())))
       : addDays(today, 13);
+    if (spanDays) {
+      const base = startOfDay(today);
+      const start =
+        scale === 'week'
+          ? startOfWeek(base)
+          : scale === 'month'
+            ? new Date(base.getFullYear(), base.getMonth(), 1)
+            : base;
+      return { start, days: spanDays };
+    }
     const paddedStart = startOfDay(
-      addDays(new Date(Math.min(earliest.getTime(), today.getTime())), -2),
+      addDays(new Date(Math.min(earliest.getTime(), today.getTime())), -7),
     );
     const paddedEnd = startOfDay(
-      addDays(new Date(Math.max(latest.getTime(), addDays(today, 7).getTime())), 2),
+      addDays(new Date(Math.max(latest.getTime(), addDays(today, 7).getTime())), 7),
     );
     const start =
       scale === 'week'
@@ -190,14 +221,20 @@ export function GanttView({
           ? new Date(paddedStart.getFullYear(), paddedStart.getMonth(), 1)
           : paddedStart;
     return { start, days: Math.max(14, diffDays(paddedEnd, start) + 1) };
-  }, [scheduled, today, scale]);
+  }, [scheduled, today, scale, spanDays]);
 
-  // 数据范围比较短时补足天数把可视宽度填满，避免右侧留一大块空白
-  const minDays = viewportWidth > 0 ? Math.ceil((viewportWidth - LABEL_WIDTH) / pxPerDay) : 0;
+  const availableWidth = Math.max(0, viewportWidth - LABEL_WIDTH);
+  // 自动模式补足天数填满可视宽度；固定跨度则把整个跨度缩放到可视宽度
+  const minDays =
+    !spanDays && viewportWidth > 0 ? Math.ceil(availableWidth / basePxPerDay) : 0;
   const { units, totalDays } = useMemo(
-    () => buildUnits(range.start, Math.max(range.days, minDays), scale),
-    [range.start, range.days, minDays, scale],
+    () => buildUnits(range.start, spanDays ? range.days : Math.max(range.days, minDays), scale),
+    [range.start, range.days, minDays, scale, spanDays],
   );
+  const pxPerDay =
+    spanDays && availableWidth > 0
+      ? Math.max(2, availableWidth / totalDays)
+      : basePxPerDay;
   const timelineWidth = totalDays * pxPerDay;
 
   const months = useMemo(() => {
@@ -239,9 +276,12 @@ export function GanttView({
       String(task.values[FIELD_IDS.due] ?? ''),
       dropDay,
     );
-    onUpdateTask(task.id, FIELD_IDS.start, toDateTimeInput(result.start));
-    onUpdateTask(task.id, FIELD_IDS.due, toDateTimeInput(result.due));
-    onNotify(`已排期：${labelOf(task.id)} · ${shortDate(result.start)} – ${shortDate(result.due)}`);
+    if (result.start) onUpdateTask(task.id, FIELD_IDS.start, toDateTimeInput(result.start));
+    if (result.due) onUpdateTask(task.id, FIELD_IDS.due, toDateTimeInput(result.due));
+    const rangeLabel = `${result.start ? shortDate(result.start) : '未设置开始'} – ${
+      result.due ? shortDate(result.due) : '未设置截止'
+    }`;
+    onNotify(`已排期：${labelOf(task.id)} · ${rangeLabel}`);
   };
 
   const dropDayFromEvent = (event: ReactDragEvent<HTMLElement>): Date => {
@@ -385,6 +425,39 @@ export function GanttView({
             ))}
           </ToggleButtonGroup>
         </Stack>
+        <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+          <TextField
+            size="small"
+            label="跨度"
+            placeholder="自动"
+            value={spanAmount}
+            onChange={(event) => setSpanAmount(event.target.value.replace(/[^\d]/g, '').slice(0, 4))}
+            onBlur={() => {
+              if (spanAmount && Number(spanAmount) < 1) setSpanAmount('');
+            }}
+            slotProps={{ htmlInput: { inputMode: 'numeric', 'aria-label': '显示跨度' } }}
+            sx={{ width: 92 }}
+          />
+          <TextField
+            select
+            size="small"
+            label="单位"
+            value={spanUnit}
+            onChange={(event) => setSpanUnit(event.target.value as SpanUnit)}
+            sx={{ width: 82 }}
+          >
+            {(Object.keys(SPAN_UNITS) as SpanUnit[]).map((unit) => (
+              <MenuItem key={unit} value={unit}>
+                {SPAN_UNITS[unit].label}
+              </MenuItem>
+            ))}
+          </TextField>
+          {spanAmount && (
+            <Button size="small" onClick={() => setSpanAmount('')}>
+              自动
+            </Button>
+          )}
+        </Stack>
       </Stack>
       <Divider />
 
@@ -525,12 +598,18 @@ export function GanttView({
           </Box>
 
           {/* 已排期任务 */}
-          {scheduled.map(({ task, start, end }) => {
+          {scheduled.map(({ task, start, due }) => {
             const progress = stepStats(task.values[FIELD_IDS.steps]).percent;
             const label = labelOf(task.id);
             const option = statusOptions.find((item) => item.id === task.values[FIELD_IDS.status]);
             const labelColor = taskColorOf(task, fields);
             const overdue = isTaskOverdue(task, fields);
+            const dateLabel =
+              start && due
+                ? `${shortDate(start)} – ${shortDate(due)}`
+                : start
+                  ? `${shortDate(start)} – 未设置截止`
+                  : `未设置开始 – ${shortDate(due!)}`;
 
             return (
               <Box
@@ -576,7 +655,7 @@ export function GanttView({
                         noWrap
                         sx={{ color: overdue ? 'error.main' : 'text.secondary' }}
                       >
-                        {shortDate(start!)} – {shortDate(end!)}
+                        {dateLabel}
                       </Typography>
                     </Box>
                   </Stack>
@@ -642,9 +721,10 @@ export function GanttView({
                   )}
                   <GanttBar
                     task={task}
-                    start={start!}
-                    end={end!}
+                    start={start}
+                    due={due}
                     rangeStart={range.start}
+                    totalDays={totalDays}
                     pxPerDay={pxPerDay}
                     label={label}
                     option={option}
@@ -697,7 +777,7 @@ export function GanttView({
         <Box>
           <Box sx={{ px: { xs: 2, sm: 3 }, py: 1.25, bgcolor: 'md.surfaceContainer' }}>
             <Typography variant="caption" color="text.secondary">
-              未排期 · 拖到上方时间轴即可排期（默认 5 天，保留已有的开始/截止时间）
+              未排期 · 拖到上方时间轴：只记录落点一侧的日期，缺失的一侧会淡出提示
             </Typography>
           </Box>
           {unscheduled.map(({ task }) => {
@@ -790,9 +870,10 @@ export function GanttView({
 
 interface GanttBarProps {
   task: Task;
-  start: Date;
-  end: Date;
+  start: Date | null;
+  due: Date | null;
   rangeStart: Date;
+  totalDays: number;
   pxPerDay: number;
   label: string;
   option?: SelectOption;
@@ -802,14 +883,17 @@ interface GanttBarProps {
 }
 
 /**
- * 时间条：点它打开属性面板；拖条身整体移动；拖两端改开始/截止。
- * 拖动过程只改本地预览，松手才写回字段。
+ * 时间条：
+ * - 两端都有日期：拖动条身整体移动，拖两端改开始/截止
+ * - 只有一端：拖动条身移动这一端，缺失的一端用渐变淡出，表示日期未设置
+ * - 点击打开属性面板
  */
 function GanttBar({
   task,
   start,
-  end,
+  due,
   rangeStart,
+  totalDays,
   pxPerDay,
   label,
   option,
@@ -827,20 +911,65 @@ function GanttBar({
   const [move, setMove] = useState<{ originX: number; delta: number } | null>(null);
   const movedRef = useRef(false);
 
-  const spanDays = Math.max(1, diffDays(end, start));
-  const resizeStart =
-    resize?.edge === 'start'
-      ? addDays(start, Math.min(resize.delta, spanDays))
-      : start;
-  const resizeEnd = resize?.edge === 'end' ? addDays(end, Math.max(resize.delta, -spanDays)) : end;
-  const shift = move?.delta ?? 0;
-  const previewStart = addDays(resizeStart, shift);
-  const previewEnd = addDays(resizeEnd, shift);
+  const hasStart = Boolean(start);
+  const hasDue = Boolean(due);
+  const baseSpan = hasStart && hasDue ? Math.max(1, diffDays(due!, start!)) : 1;
 
-  const offset = diffDays(previewStart, rangeStart);
-  const span = Math.max(1, diffDays(previewEnd, previewStart) + 1);
-  const width = Math.max(8, span * pxPerDay - 4);
-  const showHandles = width >= 40;
+  const resizeStart =
+    resize?.edge === 'start' && hasStart && hasDue
+      ? addDays(start!, Math.min(resize.delta, baseSpan))
+      : start;
+  const resizeDue =
+    resize?.edge === 'end' && hasStart && hasDue
+      ? addDays(due!, Math.max(resize.delta, -baseSpan))
+      : due;
+
+  const shift = move?.delta ?? 0;
+  const previewStart = resizeStart ? addDays(resizeStart, shift) : null;
+  const previewDue = resizeDue ? addDays(resizeDue, shift) : null;
+
+  let leftDays = 0;
+  let widthDays = 1;
+  let fade: 'left' | 'right' | null = null;
+  if (previewStart && previewDue) {
+    leftDays = diffDays(previewStart, rangeStart);
+    widthDays = Math.max(1, diffDays(previewDue, previewStart) + 1);
+    if (leftDays < 0) {
+      widthDays = Math.max(1, widthDays + leftDays);
+      leftDays = 0;
+    }
+    if (leftDays + widthDays > totalDays) {
+      widthDays = Math.max(1, totalDays - leftDays);
+    }
+  } else if (previewStart) {
+    leftDays = Math.max(0, diffDays(previewStart, rangeStart));
+    const room = Math.max(1, totalDays - leftDays);
+    widthDays = Math.max(1, Math.min(FADE_DAYS, room));
+    fade = 'right';
+  } else if (previewDue) {
+    const dueIndex = diffDays(previewDue, rangeStart);
+    widthDays = Math.max(1, Math.min(FADE_DAYS, Math.max(1, dueIndex + 1)));
+    leftDays = Math.max(0, dueIndex - widthDays + 1);
+    fade = 'left';
+  } else {
+    return null;
+  }
+
+  const rawWidth = widthDays * pxPerDay;
+  const width = Math.max(8, fade ? rawWidth : rawWidth - 4);
+  const maxLeft = Math.max(0, totalDays * pxPerDay - width);
+  const left = Math.min(Math.max(0, leftDays * pxPerDay + 2), maxLeft);
+  const showHandles = Boolean(previewStart && previewDue) && width >= 40;
+  const solid = colors.bg;
+  const background =
+    fade === 'left'
+      ? `linear-gradient(90deg, ${alpha(solid, 0)} 0%, ${alpha(solid, 0.35)} 45%, ${solid} 100%)`
+      : fade === 'right'
+        ? `linear-gradient(90deg, ${solid} 0%, ${alpha(solid, 0.35)} 55%, ${alpha(solid, 0)} 100%)`
+        : solid;
+  const rangeLabel = `${previewStart ? shortDate(previewStart) : '未设置开始'} – ${
+    previewDue ? shortDate(previewDue) : '未设置截止'
+  }`;
 
   const beginResize = (edge: 'start' | 'end') => (event: ReactPointerEvent<HTMLDivElement>) => {
     event.stopPropagation();
@@ -863,10 +992,11 @@ function GanttBar({
     if (!resize) return;
     event.stopPropagation();
     if (resize.delta !== 0) {
-      if (resize.edge === 'start') {
+      if (resize.edge === 'start' && previewStart) {
         onUpdateTask(task.id, FIELD_IDS.start, toDateTimeInput(previewStart));
-      } else {
-        onUpdateTask(task.id, FIELD_IDS.due, toDateTimeInput(previewEnd));
+      }
+      if (resize.edge === 'end' && previewDue) {
+        onUpdateTask(task.id, FIELD_IDS.due, toDateTimeInput(previewDue));
       }
     }
     setResize(null);
@@ -892,8 +1022,8 @@ function GanttBar({
 
   const finishMove = () => {
     if (move && move.delta !== 0) {
-      onUpdateTask(task.id, FIELD_IDS.start, toDateTimeInput(previewStart));
-      onUpdateTask(task.id, FIELD_IDS.due, toDateTimeInput(previewEnd));
+      if (previewStart) onUpdateTask(task.id, FIELD_IDS.start, toDateTimeInput(previewStart));
+      if (previewDue) onUpdateTask(task.id, FIELD_IDS.due, toDateTimeInput(previewDue));
     }
     setMove(null);
   };
@@ -937,14 +1067,14 @@ function GanttBar({
     <Box
       sx={{
         position: 'absolute',
-        left: offset * pxPerDay + 2,
+        left,
         top: (ROW_HEIGHT - BAR_HEIGHT) / 2,
         width,
         height: BAR_HEIGHT,
         '&:hover .gantt-handle': { opacity: 1 },
       }}
     >
-      <Tooltip title={`${label} · ${shortDate(previewStart)} – ${shortDate(previewEnd)}`}>
+      <Tooltip title={`${label} · ${rangeLabel}`}>
         <ButtonBase
           aria-label={`打开任务 ${label}`}
           onPointerDown={beginMove}
@@ -958,10 +1088,11 @@ function GanttBar({
             width: '100%',
             height: '100%',
             borderRadius: '8px',
-            bgcolor: colors.bg,
+            bgcolor: fade ? 'transparent' : colors.bg,
+            background,
             color: colors.fg,
             overflow: 'hidden',
-            justifyContent: 'flex-start',
+            justifyContent: fade === 'left' ? 'flex-end' : 'flex-start',
             cursor: move ? 'grabbing' : 'grab',
             touchAction: 'none',
             '&:hover': { filter: 'brightness(1.06)' },
@@ -980,8 +1111,12 @@ function GanttBar({
           </Typography>
         </ButtonBase>
       </Tooltip>
-      {handle('start')}
-      {handle('end')}
+      {previewStart && previewDue && (
+        <>
+          {handle('start')}
+          {handle('end')}
+        </>
+      )}
     </Box>
   );
 }

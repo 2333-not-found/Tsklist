@@ -91,8 +91,8 @@ describe('视图与属性面板', () => {
     await user.click(bar);
 
     expect(screen.getByRole('heading', { name: '重做个人待办工具前端' })).toBeInTheDocument();
-    // 没有开始时间的任务出现在“未排期”里
-    expect(screen.getByText(/未排期 ·/)).toBeInTheDocument();
+    // 只有截止时间的任务也画在时间轴上，开始侧标记为未设置
+    expect(screen.getAllByText(/未设置开始/).length).toBeGreaterThan(0);
   });
 
   it('关闭按钮收起属性面板', async () => {

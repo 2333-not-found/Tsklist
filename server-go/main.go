@@ -20,6 +20,8 @@ import (
 //go:embed all:web/dist
 var webAssets embed.FS
 
+var version = "dev"
+
 type Config struct {
 	Host            string
 	Port            string
@@ -91,7 +93,7 @@ func main() {
 		_ = server.Shutdown(ctx)
 	}()
 
-	log.Printf("Tsklist: http://%s/", address)
+	log.Printf("Tsklist %s: http://%s/", version, address)
 	log.Printf("数据目录: %s", cfg.DataDir)
 	if err := server.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		log.Fatal(err)

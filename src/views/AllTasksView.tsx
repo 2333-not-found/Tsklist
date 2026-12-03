@@ -154,9 +154,9 @@ export function AllTasksView({
             (!Array.isArray(value) || value.length > 0)
           );
         };
-        const hasStatus = hasValue(FIELD_IDS.status);
-        const hasStart = hasValue(FIELD_IDS.start);
-        const hasDue = hasValue(FIELD_IDS.due);
+        const mobileFields = columnFields
+          .slice(1)
+          .filter((field) => hasValue(field.id));
         return (
           <Box
             key={task.id}
@@ -191,7 +191,7 @@ export function AllTasksView({
                   >
                     {label}
                   </Typography>
-                  {(hasStatus || hasStart || hasDue) && (
+                  {mobileFields.length > 0 && (
                     <Stack
                       direction="row"
                       spacing={1}
@@ -203,33 +203,16 @@ export function AllTasksView({
                         alignItems: 'center',
                       }}
                     >
-                      {hasStatus && (
+                      {mobileFields.map((field) => (
                         <FieldCell
-                          fieldId={FIELD_IDS.status}
+                          key={field.id}
+                          fieldId={field.id}
                           task={task}
                           fields={fields}
                           tasks={tasks}
                           labelOf={labelOf}
                         />
-                      )}
-                      {hasStart && (
-                        <FieldCell
-                          fieldId={FIELD_IDS.start}
-                          task={task}
-                          fields={fields}
-                          tasks={tasks}
-                          labelOf={labelOf}
-                        />
-                      )}
-                      {hasDue && (
-                        <FieldCell
-                          fieldId={FIELD_IDS.due}
-                          task={task}
-                          fields={fields}
-                          tasks={tasks}
-                          labelOf={labelOf}
-                        />
-                      )}
+                      ))}
                     </Stack>
                   )}
                 </Box>

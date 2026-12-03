@@ -115,6 +115,7 @@ export default function App({ initialMode = 'light' }: AppProps) {
   const [columns, setColumns] = useState<string[]>([
     FIELD_IDS.title,
     FIELD_IDS.status,
+    FIELD_IDS.start,
     FIELD_IDS.steps,
     FIELD_IDS.due,
   ]);
@@ -339,69 +340,22 @@ export default function App({ initialMode = 'light' }: AppProps) {
         <>
           <Box sx={{ display: 'flex', flexDirection: 'column', minHeight: '100vh', bgcolor: 'background.default' }}>
             <AppBar position="sticky">
-              <Toolbar sx={{ gap: 1 }}>
-                <Typography variant="h6" component="p" sx={{ flexGrow: 1 }}>
+              <Toolbar sx={{ gap: 1, flexWrap: 'wrap', py: 0.75, rowGap: 0.5 }}>
+                <Typography variant="h6" component="p">
                   Tsklist
                 </Typography>
-                {savingLabel && (
-                  <Typography
-                    variant="caption"
-                    sx={{
-                      display: { xs: 'none', sm: 'block' },
-                      color: saveState === 'error' ? 'error.main' : 'text.secondary',
-                    }}
-                  >
-                    {savingLabel}
-                  </Typography>
-                )}
-                <Tooltip title={mode === 'dark' ? '切换到浅色' : '切换到深色'}>
-                  <IconButton
-                    aria-label="切换主题"
-                    onClick={() => setMode((prev) => (prev === 'dark' ? 'light' : 'dark'))}
-                  >
-                    {mode === 'dark' ? <LightModeOutlinedIcon /> : <DarkModeOutlinedIcon />}
-                  </IconButton>
-                </Tooltip>
-                <Tooltip title="账户">
-                  <IconButton
-                    aria-label="账户"
-                    onClick={(event) => setAccountAnchor(event.currentTarget)}
-                  >
-                    <AccountCircleIcon />
-                  </IconButton>
-                </Tooltip>
-                {isMobile ? (
-                  <IconButton aria-label="新建任务" onClick={() => setAddTaskOpen(true)}>
-                    <AddIcon />
-                  </IconButton>
-                ) : (
-                  <Button variant="contained" startIcon={<AddIcon />} onClick={() => setAddTaskOpen(true)}>
-                    新建任务
-                  </Button>
-                )}
-              </Toolbar>
-              <Tabs
-                value={view}
-                onChange={(_, next: ViewId) => setView(next)}
-                sx={{ px: { xs: 1, sm: 2 }, minHeight: 44, borderTop: 1, borderColor: 'md.outlineVariant' }}
-              >
-                <Tab value="list" label="全部任务" sx={{ minHeight: 44 }} />
-                <Tab value="gantt" label="甘特图" sx={{ minHeight: 44 }} />
-                <Tab value="graph" label="依赖图" sx={{ minHeight: 44 }} />
-              </Tabs>
-              <Box
-                sx={{
-                  display: 'flex',
-                  alignItems: 'center',
-                  gap: 1,
-                  flexWrap: 'wrap',
-                  px: { xs: 1.5, sm: 2 },
-                  py: 0.75,
-                  borderTop: 1,
-                  borderColor: 'md.outlineVariant',
-                  bgcolor: 'background.paper',
-                }}
-              >
+                <Tabs
+                  value={view}
+                  onChange={(_, next: ViewId) => setView(next)}
+                  variant="scrollable"
+                  scrollButtons="auto"
+                  allowScrollButtonsMobile
+                  sx={{ minHeight: 40, flexGrow: 1, borderBottom: 0, minWidth: 180 }}
+                >
+                  <Tab value="list" label="全部任务" sx={{ minHeight: 40 }} />
+                  <Tab value="gantt" label="甘特图" sx={{ minHeight: 40 }} />
+                  <Tab value="graph" label="依赖图" sx={{ minHeight: 40 }} />
+                </Tabs>
                 <Button
                   size="small"
                   startIcon={<FilterAltOutlinedIcon />}
@@ -414,15 +368,22 @@ export default function App({ initialMode = 'light' }: AppProps) {
                 <TextField
                   select
                   size="small"
-                  label="排序"
                   value={sort?.fieldId ?? ''}
                   onChange={(event) => {
                     const fieldId = event.target.value;
                     setSort(fieldId ? { fieldId, direction: sort?.direction ?? 'asc' } : null);
                   }}
-                  sx={{ minWidth: { xs: 112, sm: 132 } }}
+                  SelectProps={{
+                    displayEmpty: true,
+                    inputProps: { 'aria-label': '排序' },
+                    renderValue: (selected) => {
+                      const id = String(selected ?? '');
+                      return id ? (fields.find((field) => field.id === id)?.label ?? '') : '排序';
+                    },
+                  }}
+                  sx={{ minWidth: 120 }}
                 >
-                  <MenuItem value="">默认</MenuItem>
+                  <MenuItem value="">排序</MenuItem>
                   {fields
                     .filter((field) => !field.hidden)
                     .sort((a, b) => a.order - b.order)
@@ -455,9 +416,20 @@ export default function App({ initialMode = 'light' }: AppProps) {
                   </IconButton>
                 )}
                 {filters.length > 0 && (
-                  <Button size="small" onClick={() => setFilters([])}>
+                  <Button size="small" onClick={() => setFilters([])} sx={{ display: { xs: 'none', sm: 'inline-flex' } }}>
                     清除筛选
                   </Button>
+                )}
+                {savingLabel && (
+                  <Typography
+                    variant="caption"
+                    sx={{
+                      display: { xs: 'none', sm: 'block' },
+                      color: saveState === 'error' ? 'error.main' : 'text.secondary',
+                    }}
+                  >
+                    {savingLabel}
+                  </Typography>
                 )}
                 <Popover
                   open={Boolean(filterAnchor)}
@@ -469,7 +441,32 @@ export default function App({ initialMode = 'light' }: AppProps) {
                     <TaskFilterBar fields={fields} filters={filters} onChange={setFilters} />
                   </Box>
                 </Popover>
-              </Box>
+                <Tooltip title={mode === 'dark' ? '切换到浅色' : '切换到深色'}>
+                  <IconButton
+                    aria-label="切换主题"
+                    onClick={() => setMode((prev) => (prev === 'dark' ? 'light' : 'dark'))}
+                  >
+                    {mode === 'dark' ? <LightModeOutlinedIcon /> : <DarkModeOutlinedIcon />}
+                  </IconButton>
+                </Tooltip>
+                <Tooltip title="账户">
+                  <IconButton
+                    aria-label="账户"
+                    onClick={(event) => setAccountAnchor(event.currentTarget)}
+                  >
+                    <AccountCircleIcon />
+                  </IconButton>
+                </Tooltip>
+                {isMobile ? (
+                  <IconButton aria-label="新建任务" onClick={() => setAddTaskOpen(true)}>
+                    <AddIcon />
+                  </IconButton>
+                ) : (
+                  <Button variant="contained" startIcon={<AddIcon />} onClick={() => setAddTaskOpen(true)}>
+                    新建任务
+                  </Button>
+                )}
+              </Toolbar>
             </AppBar>
 
             <Box
@@ -479,13 +476,13 @@ export default function App({ initialMode = 'light' }: AppProps) {
                 width: '100%',
                 maxWidth: '100%',
                 minWidth: 0,
-                px: { xs: 1.5, sm: 3, md: 4 },
-                py: { xs: 1.5, md: 3 },
+                px: { xs: 0.75, sm: 1, md: 1.5 },
+                py: { xs: 1, md: 1.5 },
                 display: 'flex',
                 justifyContent: 'center',
               }}
             >
-              <Box sx={{ width: '100%', maxWidth: view === 'graph' ? 1400 : 1100, minWidth: 0 }}>
+              <Box sx={{ width: '100%', maxWidth: '100%', minWidth: 0 }}>
                 {view === 'list' && (
                   <AllTasksView
                     tasks={viewTasks}
@@ -520,6 +517,8 @@ export default function App({ initialMode = 'light' }: AppProps) {
                     nodePositions={nodePositions}
                     onNodePositionsChange={setNodePositions}
                     taskOrder={graphOrder}
+                    sortField={sort ? (findField(fields, sort.fieldId) ?? null) : null}
+                    sortDirection={sort?.direction ?? 'asc'}
                   />
                 )}
               </Box>

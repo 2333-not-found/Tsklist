@@ -1,3 +1,5 @@
+import AddIcon from '@mui/icons-material/Add';
+import RemoveIcon from '@mui/icons-material/Remove';
 import RestartAltIcon from '@mui/icons-material/RestartAlt';
 import Box from '@mui/material/Box';
 import ButtonBase from '@mui/material/ButtonBase';
@@ -10,12 +12,13 @@ import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import { alpha, useTheme } from '@mui/material/styles';
 import useMediaQuery from '@mui/material/useMediaQuery';
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { PointerEvent as ReactPointerEvent } from 'react';
 import type { SelectOption } from '../fieldTypes/choice';
 import { stepStats } from '../fieldTypes/steps';
 import type { FieldDef, Task, TaskId } from '../domain/types';
 import { FIELD_IDS } from '../domain/schema';
+import { taskGroupKey, type SortDirection } from '../domain/taskQuery';
 import { parseDateTime, shortDate } from '../utils/format';
 import { isTaskCompleted, isTaskOverdue } from '../domain/completion';
 import { taskColorOf } from '../domain/taskColor';
@@ -23,7 +26,7 @@ import {
   DEFAULT_METRICS,
   collectAncestors,
   createsCycle,
-  layoutDependencies,
+  layoutGroupedDependencies,
   type DependencyEdge,
   type NodeMetrics,
 } from './dependencyLayout';
@@ -40,6 +43,8 @@ interface DependencyViewProps {
   onNodePositionsChange(positions: Record<string, { x: number; y: number }>): void;
   /** AppBar 排序后的任务顺序，用于层内分组 */
   taskOrder: string[];
+  sortField?: FieldDef | null;
+  sortDirection: SortDirection;
 }
 
 interface NodePosition {
@@ -99,6 +104,8 @@ export function DependencyView({
   nodePositions,
   onNodePositionsChange,
   taskOrder,
+  sortField,
+  sortDirection,
 }: DependencyViewProps) {
   const theme = useTheme();
   const compact = useMediaQuery(theme.breakpoints.down('sm'));
@@ -119,7 +126,52 @@ export function DependencyView({
     left: number;
     top: number;
   } | null>(null);
+  const [zoom, setZoom] = useState(1);
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
+  const pinchRef = useRef<{ distance: number; zoom: number } | null>(null);
   const statusOptions = useMemo(() => statusOptionsOf(fields), [fields]);
+
+  useEffect(() => {
+    const element = containerRef.current;
+    if (!element) return;
+    const clamp = (value: number) => Math.min(2.5, Math.max(0.3, value));
+    const onWheel = (event: WheelEvent) => {
+      if (!event.ctrlKey) return;
+      event.preventDefault();
+      setZoom((previous) => clamp(previous * (event.deltaY < 0 ? 1.1 : 0.9)));
+    };
+    const distance = (touches: TouchList) => {
+      const [a, b] = [touches[0], touches[1]];
+      return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+    };
+    const onTouchStart = (event: TouchEvent) => {
+      if (event.touches.length !== 2) return;
+      setPan(null);
+      pinchRef.current = { distance: distance(event.touches), zoom: zoomRef.current };
+    };
+    const onTouchMove = (event: TouchEvent) => {
+      if (event.touches.length < 2 || !pinchRef.current) return;
+      event.preventDefault();
+      const ratio = distance(event.touches) / Math.max(1, pinchRef.current.distance);
+      setZoom(clamp(pinchRef.current.zoom * ratio));
+    };
+    const onTouchEnd = (event: TouchEvent) => {
+      if (event.touches.length < 2) pinchRef.current = null;
+    };
+    element.addEventListener('wheel', onWheel, { passive: false });
+    element.addEventListener('touchstart', onTouchStart, { passive: true });
+    element.addEventListener('touchmove', onTouchMove, { passive: false });
+    element.addEventListener('touchend', onTouchEnd);
+    element.addEventListener('touchcancel', onTouchEnd);
+    return () => {
+      element.removeEventListener('wheel', onWheel);
+      element.removeEventListener('touchstart', onTouchStart);
+      element.removeEventListener('touchmove', onTouchMove);
+      element.removeEventListener('touchend', onTouchEnd);
+      element.removeEventListener('touchcancel', onTouchEnd);
+    };
+  }, []);
 
   const edges = useMemo<DependencyEdge[]>(
     () =>
@@ -128,6 +180,8 @@ export function DependencyView({
       ),
     [tasks],
   );
+
+  const taskById = useMemo(() => new Map(tasks.map((task) => [task.id, task])), [tasks]);
 
   const rank = useMemo(
     () => new Map(taskOrder.map((id, index) => [id, index])),
@@ -154,12 +208,55 @@ export function DependencyView({
     }
     return floor;
   }, [tasks]);
+  const groups = useMemo(() => {
+    if (!sortField) {
+      const buckets = new Map<number, string[]>();
+      for (const id of taskOrder) {
+        const bucket = levelFloor?.get(id) ?? 0;
+        const list = buckets.get(bucket) ?? [];
+        list.push(id);
+        buckets.set(bucket, list);
+      }
+      return [...buckets.entries()]
+        .sort((a, b) => a[0] - b[0])
+        .map(([, ids]) => ids);
+    }
+    const grouped = new Map<string, string[]>();
+    for (const id of taskOrder) {
+      const task = taskById.get(id);
+      if (!task) continue;
+      const key = taskGroupKey(task, sortField);
+      const list = grouped.get(key) ?? [];
+      list.push(id);
+      grouped.set(key, list);
+    }
+    if (grouped.size > 8) {
+      return [[...grouped.values()].flat()];
+    }
+    const earliest = (ids: string[]) => {
+      let result = Number.POSITIVE_INFINITY;
+      for (const id of ids) {
+        const start = parseDateTime(taskById.get(id)?.values[FIELD_IDS.start])?.getTime();
+        if (start !== undefined) result = Math.min(result, start);
+      }
+      return result;
+    };
+    const list = [...grouped.entries()].map(([key, ids]) => ({
+      key,
+      ids,
+      start: earliest(ids),
+    }));
+    list.sort((a, b) => a.start - b.start || a.key.localeCompare(b.key, 'zh-CN'));
+    if (sortDirection === 'desc') list.reverse();
+    return list.map((group) => group.ids);
+  }, [sortField, sortDirection, taskOrder, taskById, levelFloor]);
   const layout = useMemo(
-    () => layoutDependencies(tasks.map((task) => task.id), edges, metrics, rank, levelFloor),
-    [tasks, edges, metrics, rank, levelFloor],
+    () => {
+      const ids = tasks.map((task) => task.id);
+      return layoutGroupedDependencies(ids, edges, metrics, groups, rank);
+    },
+    [tasks, edges, metrics, rank, groups],
   );
-
-  const taskById = useMemo(() => new Map(tasks.map((task) => [task.id, task])), [tasks]);
 
   const positions = useMemo<NodePosition[]>(
     () =>
@@ -197,7 +294,10 @@ export function DependencyView({
 
   const toCanvas = (clientX: number, clientY: number) => {
     const rect = canvasRef.current?.getBoundingClientRect();
-    return { x: clientX - (rect?.left ?? 0), y: clientY - (rect?.top ?? 0) };
+    return {
+      x: (clientX - (rect?.left ?? 0)) / zoom,
+      y: (clientY - (rect?.top ?? 0)) / zoom,
+    };
   };
 
   const beginNodeDrag = (id: string) => (event: ReactPointerEvent<HTMLElement>) => {
@@ -223,9 +323,9 @@ export function DependencyView({
   const moveNodeDrag = (event: ReactPointerEvent<HTMLElement>) => {
     const drag = dragRef.current;
     if (!drag) return;
-    const dx = event.clientX - drag.originX;
-    const dy = event.clientY - drag.originY;
-    if (!drag.moved && Math.abs(dx) + Math.abs(dy) < 4) return;
+    const dx = (event.clientX - drag.originX) / zoom;
+    const dy = (event.clientY - drag.originY) / zoom;
+    if (!drag.moved && Math.abs(dx) + Math.abs(dy) < 4 / zoom) return;
     drag.moved = true;
     movedRef.current = true;
     const snapped = {
@@ -233,7 +333,7 @@ export function DependencyView({
       y: Math.max(0, drag.startY + dy),
     };
     const nextGuides: { x?: number; y?: number } = {};
-    const SNAP = 10;
+    const SNAP = 10 / zoom;
     for (const other of positions) {
       if (other.id === drag.id) continue;
       if (Math.abs(snapped.x - other.x) <= SNAP) {
@@ -381,6 +481,29 @@ export function DependencyView({
               <RestartAltIcon sx={{ fontSize: 18 }} />
             </IconButton>
           </Tooltip>
+          <Stack direction="row" spacing={0.25} sx={{ alignItems: 'center', alignSelf: 'center' }}>
+            <IconButton
+              size="small"
+              aria-label="缩小画布"
+              onClick={() => setZoom((previous) => Math.max(0.3, previous / 1.15))}
+            >
+              <RemoveIcon sx={{ fontSize: 18 }} />
+            </IconButton>
+            <Typography
+              variant="caption"
+              color="text.secondary"
+              sx={{ minWidth: 34, textAlign: 'center' }}
+            >
+              {Math.round(zoom * 100)}%
+            </Typography>
+            <IconButton
+              size="small"
+              aria-label="放大画布"
+              onClick={() => setZoom((previous) => Math.min(2.5, previous * 1.15))}
+            >
+              <AddIcon sx={{ fontSize: 18 }} />
+            </IconButton>
+          </Stack>
         </Stack>
       </Stack>
       <Divider />
@@ -412,22 +535,33 @@ export function DependencyView({
         }}
       >
         <Box
-          ref={canvasRef}
-          data-dep-canvas
-          onPointerDown={beginPan}
-          onPointerMove={movePan}
-          onPointerUp={endPan}
-          onPointerCancel={endPan}
           sx={{
-            position: 'relative',
-            width: canvasWidth,
-            height: canvasHeight,
+            width: canvasWidth * zoom,
+            height: canvasHeight * zoom,
             mx: 'auto',
-            cursor: pan ? 'grabbing' : 'grab',
-            touchAction: 'none',
-            userSelect: pan ? 'none' : 'auto',
+            position: 'relative',
           }}
         >
+          <Box
+            ref={canvasRef}
+            data-dep-canvas
+            onPointerDown={beginPan}
+            onPointerMove={movePan}
+            onPointerUp={endPan}
+            onPointerCancel={endPan}
+            sx={{
+              position: 'absolute',
+              top: 0,
+              left: 0,
+              width: canvasWidth,
+              height: canvasHeight,
+              transform: `scale(${zoom})`,
+              transformOrigin: '0 0',
+              cursor: pan ? 'grabbing' : 'grab',
+              touchAction: 'none',
+              userSelect: pan ? 'none' : 'auto',
+            }}
+          >
           {guides.x !== undefined && (
             <Box
               sx={{
@@ -695,6 +829,7 @@ export function DependencyView({
               </Box>
             );
           })}
+        </Box>
         </Box>
       </Box>
 

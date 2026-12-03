@@ -56,6 +56,31 @@ function isEmptyValue(value: unknown): boolean {
   return false;
 }
 
+/** 依赖图分组用：同一字段值的任务会放进同一个块 */
+export function taskGroupKey(task: Task, field: FieldDef): string {
+  const value = task.values[field.id];
+  if (isEmptyValue(value)) return '\uffff';
+  switch (field.type) {
+    case 'multiselect':
+    case 'tags':
+    case 'taskref':
+      return Array.isArray(value) ? [...value].map(String).sort().join('\u0000') : String(value);
+    case 'select':
+    case 'checkbox':
+    case 'number':
+    case 'date':
+    case 'datetime':
+      return String(value);
+    case 'steps': {
+      const list = Array.isArray(value) ? value : [];
+      const done = list.filter((step) => Boolean((step as { done?: boolean })?.done)).length;
+      return `${done}/${list.length}`;
+    }
+    default:
+      return fieldText(task, field).toLowerCase();
+  }
+}
+
 function sortKey(task: Task, field: FieldDef): { empty: boolean; value: string | number } {
   const value = task.values[field.id];
   if (isEmptyValue(value)) return { empty: true, value: 0 };
@@ -82,8 +107,12 @@ function sortKey(task: Task, field: FieldDef): { empty: boolean; value: string |
     case 'multiselect':
     case 'tags':
     case 'taskref':
+      return {
+        empty: false,
+        value: Array.isArray(value) ? [...value].map(String).sort().join('\u0000') : '',
+      };
     case 'attachment':
-      return { empty: false, value: Array.isArray(value) ? value.length : 0 };
+      return { empty: false, value: fieldText(task, field).toLowerCase() };
     case 'steps': {
       const list = Array.isArray(value) ? value : [];
       const done = list.filter((step) => Boolean((step as { done?: boolean })?.done)).length;

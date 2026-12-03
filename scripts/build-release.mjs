@@ -35,6 +35,17 @@ const targets = [
   { os: 'linux', arch: 'amd64', output: 'tsklist-linux-amd64' },
 ];
 
+let commit = 'dev';
+try {
+  commit = execFileSync('git', ['rev-parse', '--short', 'HEAD'], {
+    cwd: root,
+    encoding: 'utf8',
+  }).trim();
+} catch {
+  console.warn('未能读取 git commit，版本号使用 dev');
+}
+console.log(`build version: ${commit}`);
+
 await mkdir(releaseDir, { recursive: true });
 await mkdir(path.join(root, '.tmp'), { recursive: true });
 for (const target of targets) {
@@ -45,7 +56,8 @@ for (const target of targets) {
     [
       'build',
       '-trimpath',
-      '-ldflags=-s -w',
+      '-ldflags',
+      `-s -w -X main.version=${commit}`,
       '-o',
       output,
       '.',

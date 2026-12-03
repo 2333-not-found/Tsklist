@@ -355,3 +355,60 @@ export function layoutDependencies(
 
   return { nodes, edges: validEdges, levels, routes, width, height, cycles };
 }
+
+/**
+ * 分组布局：每个组内部仍按依赖分层排，但组与组之间是互不重叠的横向块。
+ * 调用方负责把组按“组内最早开始时间”排好序。
+ */
+export function layoutGroupedDependencies(
+  ids: string[],
+  edges: DependencyEdge[],
+  metrics: NodeMetrics,
+  groups: string[][],
+  rank?: Map<string, number>,
+): DependencyLayout {
+  const known = new Set(ids);
+  const seen = new Set<string>();
+  const validEdges: DependencyEdge[] = [];
+  for (const edge of edges) {
+    if (!known.has(edge.from) || !known.has(edge.to) || edge.from === edge.to) continue;
+    const key = `${edge.from}->${edge.to}`;
+    if (seen.has(key)) continue;
+    seen.add(key);
+    validEdges.push(edge);
+  }
+
+  const nodes: DependencyNodePosition[] = [];
+  const levels: string[][] = [];
+  const cycles = new Set<string>();
+  let offsetX = 0;
+  let height = 0;
+  const groupGap = metrics.gapX * 1.5;
+
+  for (const group of groups) {
+    const groupIds = group.filter((id) => known.has(id));
+    if (groupIds.length === 0) continue;
+    const groupSet = new Set(groupIds);
+    const internal = validEdges.filter(
+      (edge) => groupSet.has(edge.from) && groupSet.has(edge.to),
+    );
+    const sub = layoutDependencies(groupIds, internal, metrics, rank);
+    for (const node of sub.nodes) {
+      nodes.push({ ...node, x: node.x + offsetX });
+    }
+    height = Math.max(height, sub.height || metrics.height);
+    sub.cycles.forEach((id) => cycles.add(id));
+    levels.push(groupIds);
+    offsetX += (sub.width || metrics.width) + groupGap;
+  }
+
+  return {
+    nodes,
+    edges: validEdges,
+    levels,
+    routes: {},
+    width: offsetX > 0 ? offsetX - groupGap : 0,
+    height,
+    cycles: [...cycles],
+  };
+}

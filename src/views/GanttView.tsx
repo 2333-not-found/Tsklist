@@ -3,7 +3,6 @@ import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import ButtonBase from '@mui/material/ButtonBase';
 import Divider from '@mui/material/Divider';
-import MenuItem from '@mui/material/MenuItem';
 import Paper from '@mui/material/Paper';
 import Stack from '@mui/material/Stack';
 import TextField from '@mui/material/TextField';
@@ -22,7 +21,7 @@ import { taskColorOf } from '../domain/taskColor';
 import type { FieldDef, Task, TaskId } from '../domain/types';
 import type { SelectOption } from '../fieldTypes/choice';
 import { stepStats } from '../fieldTypes/steps';
-import { parseDateTime, shortDate, toDateTimeInput } from '../utils/format';
+import { parseDate, parseDateTime, shortDate, toDateTimeInput } from '../utils/format';
 import { scheduleTask } from './ganttSchedule';
 import { MobileGanttView } from './MobileGanttView';
 import { colorForStatus, statusOptionsOf } from './status';
@@ -54,14 +53,6 @@ const LABEL_WIDTH = 200;
 const WEEKDAY = ['日', '一', '二', '三', '四', '五', '六'];
 const ORDER_MIME = 'application/x-tsklist-order';
 const FADE_DAYS = 6;
-
-type SpanUnit = 'day' | 'week' | 'month';
-
-const SPAN_UNITS: Record<SpanUnit, { label: string; days: number }> = {
-  day: { label: '天', days: 1 },
-  week: { label: '周', days: 7 },
-  month: { label: '月', days: 30 },
-};
 
 /** 时间颗粒度：每天占多少像素 */
 const SCALES: Record<GanttScale, { pxPerDay: number; label: string }> = {
@@ -160,8 +151,8 @@ function DesktopGanttView({
   const scrollRef = useRef<HTMLDivElement>(null);
   const [viewportWidth, setViewportWidth] = useState(0);
   const [scale, setScale] = useState<GanttScale>('day');
-  const [spanAmount, setSpanAmount] = useState('');
-  const [spanUnit, setSpanUnit] = useState<SpanUnit>('day');
+  const [viewStart, setViewStart] = useState('');
+  const [viewEnd, setViewEnd] = useState('');
   const [draggingId, setDraggingId] = useState<string | null>(null);
   const [dropHint, setDropHint] = useState<{ rowId: string; dayIndex: number } | null>(null);
   const [orderHint, setOrderHint] = useState<{ targetId: string; after: boolean } | null>(null);
@@ -184,11 +175,12 @@ function DesktopGanttView({
     };
   }, [tasks]);
 
-  const spanDays = useMemo(() => {
-    const amount = Number(spanAmount);
-    if (!spanAmount || !Number.isFinite(amount) || amount < 1) return null;
-    return Math.min(3650, Math.round(amount * SPAN_UNITS[spanUnit].days));
-  }, [spanAmount, spanUnit]);
+  const customRange = useMemo(() => {
+    const start = parseDate(viewStart);
+    const end = parseDate(viewEnd);
+    if (!start || !end || end < start) return null;
+    return { start: startOfDay(start), days: Math.max(1, diffDays(end, start) + 1) };
+  }, [viewStart, viewEnd]);
 
   const range = useMemo(() => {
     const dates = scheduled.flatMap((entry) =>
@@ -200,15 +192,8 @@ function DesktopGanttView({
     const latest = dates.length
       ? new Date(Math.max(...dates.map((date) => date.getTime())))
       : addDays(today, 13);
-    if (spanDays) {
-      const base = startOfDay(today);
-      const start =
-        scale === 'week'
-          ? startOfWeek(base)
-          : scale === 'month'
-            ? new Date(base.getFullYear(), base.getMonth(), 1)
-            : base;
-      return { start, days: spanDays };
+    if (customRange) {
+      return { start: customRange.start, days: customRange.days };
     }
     const paddedStart = startOfDay(
       addDays(new Date(Math.min(earliest.getTime(), today.getTime())), -7),
@@ -223,18 +208,18 @@ function DesktopGanttView({
           ? new Date(paddedStart.getFullYear(), paddedStart.getMonth(), 1)
           : paddedStart;
     return { start, days: Math.max(14, diffDays(paddedEnd, start) + 1) };
-  }, [scheduled, today, scale, spanDays]);
+  }, [scheduled, today, scale, customRange]);
 
   const availableWidth = Math.max(0, viewportWidth - LABEL_WIDTH);
   // 自动模式补足天数填满可视宽度；固定跨度则把整个跨度缩放到可视宽度
   const minDays =
-    !spanDays && viewportWidth > 0 ? Math.ceil(availableWidth / basePxPerDay) : 0;
+    !customRange && viewportWidth > 0 ? Math.ceil(availableWidth / basePxPerDay) : 0;
   const { units, totalDays } = useMemo(
-    () => buildUnits(range.start, spanDays ? range.days : Math.max(range.days, minDays), scale),
-    [range.start, range.days, minDays, scale, spanDays],
+    () => buildUnits(range.start, customRange ? range.days : Math.max(range.days, minDays), scale),
+    [range.start, range.days, minDays, scale, customRange],
   );
   const pxPerDay =
-    spanDays && availableWidth > 0
+    customRange && availableWidth > 0
       ? Math.max(2, availableWidth / totalDays)
       : basePxPerDay;
   const timelineWidth = totalDays * pxPerDay;
@@ -428,34 +413,36 @@ function DesktopGanttView({
           </ToggleButtonGroup>
         </Stack>
         <Stack direction="row" spacing={1} sx={{ alignItems: 'center' }}>
+          <Typography variant="caption" color="text.secondary">
+            时间段
+          </Typography>
           <TextField
+            type="date"
             size="small"
-            label="跨度"
-            placeholder="自动"
-            value={spanAmount}
-            onChange={(event) => setSpanAmount(event.target.value.replace(/[^\d]/g, '').slice(0, 4))}
-            onBlur={() => {
-              if (spanAmount && Number(spanAmount) < 1) setSpanAmount('');
-            }}
-            slotProps={{ htmlInput: { inputMode: 'numeric', 'aria-label': '显示跨度' } }}
-            sx={{ width: 92 }}
+            label="起始"
+            value={viewStart}
+            onChange={(event) => setViewStart(event.target.value)}
+            slotProps={{ inputLabel: { shrink: true }, htmlInput: { 'aria-label': '查看起始日期' } }}
+            sx={{ width: 150 }}
           />
           <TextField
-            select
+            type="date"
             size="small"
-            label="单位"
-            value={spanUnit}
-            onChange={(event) => setSpanUnit(event.target.value as SpanUnit)}
-            sx={{ width: 82 }}
-          >
-            {(Object.keys(SPAN_UNITS) as SpanUnit[]).map((unit) => (
-              <MenuItem key={unit} value={unit}>
-                {SPAN_UNITS[unit].label}
-              </MenuItem>
-            ))}
-          </TextField>
-          {spanAmount && (
-            <Button size="small" onClick={() => setSpanAmount('')}>
+            label="结束"
+            value={viewEnd}
+            error={Boolean(viewStart && viewEnd && viewEnd < viewStart)}
+            onChange={(event) => setViewEnd(event.target.value)}
+            slotProps={{ inputLabel: { shrink: true }, htmlInput: { 'aria-label': '查看结束日期' } }}
+            sx={{ width: 150 }}
+          />
+          {(viewStart || viewEnd) && (
+            <Button
+              size="small"
+              onClick={() => {
+                setViewStart('');
+                setViewEnd('');
+              }}
+            >
               自动
             </Button>
           )}
@@ -648,7 +635,18 @@ function DesktopGanttView({
                 >
                   <Stack direction="row" spacing={0.5} sx={{ alignItems: 'center', minWidth: 0 }}>
                     {grip(task.id)}
-                    <Box sx={{ minWidth: 0 }}>
+                    <ButtonBase
+                      aria-label={`查看任务 ${label}`}
+                      onClick={() => onOpenTask(task.id)}
+                      sx={{
+                        display: 'block',
+                        minWidth: 0,
+                        textAlign: 'left',
+                        borderRadius: '6px',
+                        px: 0.25,
+                        mx: -0.25,
+                      }}
+                    >
                       <Typography variant="body2" noWrap sx={{ fontWeight: 500, color: labelColor }}>
                         {label}
                       </Typography>
@@ -659,7 +657,7 @@ function DesktopGanttView({
                       >
                         {dateLabel}
                       </Typography>
-                    </Box>
+                    </ButtonBase>
                   </Stack>
                 </Box>
 

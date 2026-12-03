@@ -6,6 +6,7 @@ import DarkModeOutlinedIcon from '@mui/icons-material/DarkModeOutlined';
 import FilterAltOutlinedIcon from '@mui/icons-material/FilterAltOutlined';
 import LightModeOutlinedIcon from '@mui/icons-material/LightModeOutlined';
 import AppBar from '@mui/material/AppBar';
+import Badge from '@mui/material/Badge';
 import Box from '@mui/material/Box';
 import Button from '@mui/material/Button';
 import CircularProgress from '@mui/material/CircularProgress';
@@ -356,20 +357,35 @@ export default function App({ initialMode = 'light' }: AppProps) {
                   <Tab value="gantt" label="甘特图" sx={{ minHeight: 40 }} />
                   <Tab value="graph" label="依赖图" sx={{ minHeight: 40 }} />
                 </Tabs>
-                <Button
-                  size="small"
-                  startIcon={<FilterAltOutlinedIcon />}
-                  aria-label="筛选"
-                  onClick={(event) => setFilterAnchor(event.currentTarget)}
-                  sx={{
-                    minWidth: 0,
-                    '& .MuiButton-startIcon': { mr: { xs: 0, sm: 1 } },
-                  }}
-                >
-                  <Box component="span" sx={{ display: { xs: 'none', sm: 'inline' } }}>
-                    筛选{filters.length > 0 ? ` (${filters.length})` : ''}
-                  </Box>
-                </Button>
+                <Tooltip title={savingLabel ? `筛选 · ${savingLabel}` : '筛选'}>
+                  <Badge
+                    variant="dot"
+                    color={
+                      saveState === 'error'
+                        ? 'error'
+                        : saveState === 'saved'
+                          ? 'success'
+                          : 'primary'
+                    }
+                    invisible={!savingLabel}
+                    overlap="circular"
+                  >
+                    <Button
+                      size="small"
+                      startIcon={<FilterAltOutlinedIcon />}
+                      aria-label={savingLabel ? `筛选，${savingLabel}` : '筛选'}
+                      onClick={(event) => setFilterAnchor(event.currentTarget)}
+                      sx={{
+                        minWidth: 0,
+                        '& .MuiButton-startIcon': { mr: { xs: 0, sm: 1 } },
+                      }}
+                    >
+                      <Box component="span" sx={{ display: { xs: 'none', sm: 'inline' } }}>
+                        筛选{filters.length > 0 ? ` (${filters.length})` : ''}
+                      </Box>
+                    </Button>
+                  </Badge>
+                </Tooltip>
                 <TextField
                   select
                   size="small"
@@ -424,17 +440,6 @@ export default function App({ initialMode = 'light' }: AppProps) {
                   <Button size="small" onClick={() => setFilters([])} sx={{ display: { xs: 'none', sm: 'inline-flex' } }}>
                     清除筛选
                   </Button>
-                )}
-                {savingLabel && (
-                  <Typography
-                    variant="caption"
-                    sx={{
-                      display: { xs: 'none', sm: 'block' },
-                      color: saveState === 'error' ? 'error.main' : 'text.secondary',
-                    }}
-                  >
-                    {savingLabel}
-                  </Typography>
                 )}
                 <Popover
                   open={Boolean(filterAnchor)}

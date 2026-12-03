@@ -1,5 +1,3 @@
-import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward';
-import ArrowUpwardIcon from '@mui/icons-material/ArrowUpward';
 import DeleteOutlineIcon from '@mui/icons-material/DeleteOutline';
 import ViewColumnOutlinedIcon from '@mui/icons-material/ViewColumnOutlined';
 import Box from '@mui/material/Box';
@@ -15,14 +13,7 @@ import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
 import { useMemo, useState } from 'react';
 
-import { TaskFilterBar } from '../components/TaskFilterBar';
-import { FIELD_IDS, findField } from '../domain/schema';
-import {
-  filterTasks,
-  sortTasks,
-  type SortDirection,
-  type TaskFilter,
-} from '../domain/taskQuery';
+import { FIELD_IDS } from '../domain/schema';
 import type { FieldDef, Task, TaskId } from '../domain/types';
 import { FieldCell } from './FieldCell';
 import { taskColorOf } from '../domain/taskColor';
@@ -31,6 +22,7 @@ interface AllTasksViewProps {
   tasks: Task[];
   fields: FieldDef[];
   columns: string[];
+  totalCount: number;
   labelOf(id: TaskId): string;
   onOpenTask(id: TaskId): void;
   onColumnsChange(columns: string[]): void;
@@ -55,76 +47,21 @@ function widthFor(field: FieldDef): number {
   }
 }
 
-function SortHeader({
-  label,
-  active,
-  direction,
-  onClick,
-}: {
-  label: string;
-  active: boolean;
-  direction: SortDirection;
-  onClick(): void;
-}) {
-  return (
-    <Box
-      component="button"
-      type="button"
-      aria-label={`按${label}排序`}
-      onClick={onClick}
-      sx={{
-        display: 'flex',
-        alignItems: 'center',
-        gap: 0.25,
-        p: 0.5,
-        mx: -0.5,
-        border: 0,
-        bgcolor: 'transparent',
-        borderRadius: '6px',
-        cursor: 'pointer',
-        color: active ? 'text.primary' : 'text.secondary',
-        font: 'inherit',
-        textAlign: 'left',
-        minWidth: 0,
-        '&:hover': { bgcolor: 'action.hover' },
-      }}
-    >
-      <Typography variant="caption" noWrap sx={{ color: 'inherit', fontWeight: active ? 600 : 400 }}>
-        {label}
-      </Typography>
-      {active &&
-        (direction === 'asc' ? (
-          <ArrowUpwardIcon sx={{ fontSize: 13 }} />
-        ) : (
-          <ArrowDownwardIcon sx={{ fontSize: 13 }} />
-        ))}
-    </Box>
-  );
-}
-
 /**
  * “全部任务”视图：一行一个任务，显示哪些字段列可以自己选。
- * 表头点击排序（升序 → 降序 → 取消），筛选条按字段内容/类型过滤。
+ * 筛选和排序由 AppBar 统一控制，这里只负责展示和选列。
  */
 export function AllTasksView({
   tasks,
   fields,
   columns,
+  totalCount,
   labelOf,
   onOpenTask,
   onColumnsChange,
   onDeleteTask,
 }: AllTasksViewProps) {
-  const [sort, setSort] = useState<{ fieldId: string; direction: SortDirection } | null>(null);
-  const [filters, setFilters] = useState<TaskFilter[]>([]);
   const [menuAnchor, setMenuAnchor] = useState<HTMLElement | null>(null);
-
-  const visibleTasks = useMemo(() => {
-    const filtered = filterTasks(tasks, fields, filters);
-    if (!sort) return filtered;
-    const field = findField(fields, sort.fieldId);
-    return field ? sortTasks(filtered, field, sort.direction) : filtered;
-  }, [tasks, fields, filters, sort]);
 
   const columnFields = useMemo(() => {
     const selected = fields
@@ -142,14 +79,6 @@ export function AllTasksView({
       ].join(' '),
     [columnFields],
   );
-
-  const toggleSort = (fieldId: string) => {
-    setSort((previous) => {
-      if (!previous || previous.fieldId !== fieldId) return { fieldId, direction: 'asc' };
-      if (previous.direction === 'asc') return { fieldId, direction: 'desc' };
-      return null;
-    });
-  };
 
   const toggleColumn = (fieldId: string) => {
     if (fieldId === FIELD_IDS.title) return;
@@ -178,7 +107,7 @@ export function AllTasksView({
         <Typography variant="h6">全部任务</Typography>
         <Stack direction="row" spacing={1} sx={{ alignItems: 'center', minWidth: 0 }}>
           <Typography variant="caption" color="text.secondary" noWrap>
-            {visibleTasks.length}/{tasks.length} 个任务
+            {tasks.length}/{totalCount} 个任务
           </Typography>
           <Tooltip title="选择显示的列">
             <IconButton
@@ -193,8 +122,6 @@ export function AllTasksView({
       </Stack>
       <Divider />
 
-      <TaskFilterBar fields={fields} filters={filters} onChange={setFilters} />
-
       <Box
         sx={{
           display: { xs: 'none', sm: 'grid' },
@@ -208,20 +135,28 @@ export function AllTasksView({
         }}
       >
         {columnFields.map((field) => (
-          <SortHeader
-            key={field.id}
-            label={field.label}
-            active={sort?.fieldId === field.id}
-            direction={sort?.direction ?? 'asc'}
-            onClick={() => toggleSort(field.id)}
-          />
+          <Typography key={field.id} variant="caption" color="text.secondary" noWrap>
+            {field.label}
+          </Typography>
         ))}
         <Box />
       </Box>
 
-      {visibleTasks.map((task) => {
+      {tasks.map((task) => {
         const label = labelOf(task.id);
         const labelColor = taskColorOf(task, fields);
+        const hasValue = (fieldId: string) => {
+          const value = task.values[fieldId];
+          return (
+            value !== undefined &&
+            value !== null &&
+            value !== '' &&
+            (!Array.isArray(value) || value.length > 0)
+          );
+        };
+        const hasStatus = hasValue(FIELD_IDS.status);
+        const hasStart = hasValue(FIELD_IDS.start);
+        const hasDue = hasValue(FIELD_IDS.due);
         return (
           <Box
             key={task.id}
@@ -256,32 +191,47 @@ export function AllTasksView({
                   >
                     {label}
                   </Typography>
-                  <Stack
-                    direction="row"
-                    spacing={1}
-                    useFlexGap
-                    sx={{
-                      mt: 0.5,
-                      display: { xs: 'flex', sm: 'none' },
-                      flexWrap: 'wrap',
-                      alignItems: 'center',
-                    }}
-                  >
-                    <FieldCell
-                      fieldId={FIELD_IDS.status}
-                      task={task}
-                      fields={fields}
-                      tasks={tasks}
-                      labelOf={labelOf}
-                    />
-                    <FieldCell
-                      fieldId={FIELD_IDS.due}
-                      task={task}
-                      fields={fields}
-                      tasks={tasks}
-                      labelOf={labelOf}
-                    />
-                  </Stack>
+                  {(hasStatus || hasStart || hasDue) && (
+                    <Stack
+                      direction="row"
+                      spacing={1}
+                      useFlexGap
+                      sx={{
+                        mt: 0.5,
+                        display: { xs: 'flex', sm: 'none' },
+                        flexWrap: 'wrap',
+                        alignItems: 'center',
+                      }}
+                    >
+                      {hasStatus && (
+                        <FieldCell
+                          fieldId={FIELD_IDS.status}
+                          task={task}
+                          fields={fields}
+                          tasks={tasks}
+                          labelOf={labelOf}
+                        />
+                      )}
+                      {hasStart && (
+                        <FieldCell
+                          fieldId={FIELD_IDS.start}
+                          task={task}
+                          fields={fields}
+                          tasks={tasks}
+                          labelOf={labelOf}
+                        />
+                      )}
+                      {hasDue && (
+                        <FieldCell
+                          fieldId={FIELD_IDS.due}
+                          task={task}
+                          fields={fields}
+                          tasks={tasks}
+                          labelOf={labelOf}
+                        />
+                      )}
+                    </Stack>
+                  )}
                 </Box>
 
                 {columnFields.slice(1).map((field) => (
@@ -322,7 +272,7 @@ export function AllTasksView({
           </Typography>
         </Box>
       )}
-      {tasks.length > 0 && visibleTasks.length === 0 && (
+      {totalCount > 0 && tasks.length === 0 && (
         <Box sx={{ py: 8, textAlign: 'center' }}>
           <Typography variant="body2" color="text.secondary">
             没有符合筛选条件的任务。

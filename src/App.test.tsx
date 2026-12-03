@@ -131,19 +131,19 @@ describe('视图与属性面板', () => {
     expect(screen.queryByRole('heading', { name: '写周报' })).not.toBeInTheDocument();
   });
 
-  it('点击表头切换排序方向', async () => {
+  it('AppBar 里可以按字段排序并切换方向', async () => {
     const user = userEvent.setup();
     await renderApp();
 
-    const header = screen.getByRole('button', { name: '按状态排序' });
-    await user.click(header);
-    expect(within(header).getByTestId('ArrowUpwardIcon')).toBeInTheDocument();
+    await user.click(screen.getByRole('combobox', { name: '排序' }));
+    await user.click(screen.getByRole('option', { name: '状态' }));
 
-    await user.click(header);
-    expect(within(header).getByTestId('ArrowDownwardIcon')).toBeInTheDocument();
+    let rows = screen.getAllByRole('button', { name: /^打开任务 / });
+    expect(rows[0]).toHaveAccessibleName('打开任务 买一台 27 寸 4K 显示器');
 
-    await user.click(header);
-    expect(within(header).queryByTestId('ArrowUpwardIcon')).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '切换排序方向' }));
+    rows = screen.getAllByRole('button', { name: /^打开任务 / });
+    expect(rows[0]).toHaveAccessibleName('打开任务 整理 nginx 静态部署清单');
   });
 
   it('在新建任务对话框里按回车会提交并关闭', async () => {
@@ -163,11 +163,14 @@ describe('视图与属性面板', () => {
     const user = userEvent.setup();
     await renderApp();
 
-    expect(screen.getByRole('button', { name: '按截止时间排序' })).toBeInTheDocument();
     await user.click(screen.getByRole('button', { name: '选择显示的列' }));
-    await user.click(screen.getByRole('menuitem', { name: /截止时间/ }));
+    let item = screen.getByRole('menuitem', { name: /截止时间/ });
+    expect(within(item).getByRole('checkbox')).toBeChecked();
+    await user.click(item);
 
-    expect(screen.queryByRole('button', { name: '按截止时间排序' })).not.toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: '选择显示的列' }));
+    item = screen.getByRole('menuitem', { name: /截止时间/ });
+    expect(within(item).getByRole('checkbox')).not.toBeChecked();
   });
 
   it('可以在全部任务行里删除任务', async () => {

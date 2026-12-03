@@ -38,6 +38,8 @@ interface DependencyViewProps {
   onNotify(message: string): void;
   nodePositions: Record<string, { x: number; y: number }>;
   onNodePositionsChange(positions: Record<string, { x: number; y: number }>): void;
+  /** AppBar 排序后的任务顺序，用于层内分组 */
+  taskOrder: string[];
 }
 
 interface NodePosition {
@@ -96,6 +98,7 @@ export function DependencyView({
   onNotify,
   nodePositions,
   onNodePositionsChange,
+  taskOrder,
 }: DependencyViewProps) {
   const theme = useTheme();
   const compact = useMediaQuery(theme.breakpoints.down('sm'));
@@ -126,9 +129,34 @@ export function DependencyView({
     [tasks],
   );
 
+  const rank = useMemo(
+    () => new Map(taskOrder.map((id, index) => [id, index])),
+    [taskOrder],
+  );
+  const levelFloor = useMemo(() => {
+    const starts = tasks
+      .map((task) => ({
+        id: task.id,
+        time: parseDateTime(task.values[FIELD_IDS.start])?.getTime() ?? null,
+      }))
+      .filter((item) => item.time !== null) as { id: string; time: number }[];
+    if (starts.length === 0) return undefined;
+    const min = Math.min(...starts.map((item) => item.time));
+    const max = Math.max(...starts.map((item) => item.time));
+    const bucketDays = Math.max(1, Math.ceil((max - min) / 86_400_000 / 8));
+    const floor = new Map<string, number>();
+    for (const task of tasks) {
+      const time = parseDateTime(task.values[FIELD_IDS.start])?.getTime();
+      floor.set(
+        task.id,
+        time === undefined ? 0 : Math.max(0, Math.floor((time - min) / 86_400_000 / bucketDays)),
+      );
+    }
+    return floor;
+  }, [tasks]);
   const layout = useMemo(
-    () => layoutDependencies(tasks.map((task) => task.id), edges, metrics),
-    [tasks, edges, metrics],
+    () => layoutDependencies(tasks.map((task) => task.id), edges, metrics, rank, levelFloor),
+    [tasks, edges, metrics, rank, levelFloor],
   );
 
   const taskById = useMemo(() => new Map(tasks.map((task) => [task.id, task])), [tasks]);
@@ -463,10 +491,8 @@ export function DependencyView({
               const from = positionsById.get(edge.from);
               const to = positionsById.get(edge.to);
               if (!from || !to) return null;
-              const base = layout.routes[`${edge.from}->${edge.to}`] ?? [];
               const points = [
                 { x: from.x + metrics.width, y: from.y + metrics.height / 2 },
-                ...base.slice(1, -1),
                 { x: to.x - 2, y: to.y + metrics.height / 2 },
               ];
               const active = highlighted.has(edge.from) && highlighted.has(edge.to);

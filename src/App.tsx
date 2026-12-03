@@ -1,6 +1,9 @@
 import AccountCircleIcon from '@mui/icons-material/AccountCircle';
 import AddIcon from '@mui/icons-material/Add';
+import ArrowDownwardIcon from '@mui/icons-material/ArrowDownward';
+import ArrowUpwardIcon from '@mui/icons-material/ArrowUpward';
 import DarkModeOutlinedIcon from '@mui/icons-material/DarkModeOutlined';
+import FilterAltOutlinedIcon from '@mui/icons-material/FilterAltOutlined';
 import LightModeOutlinedIcon from '@mui/icons-material/LightModeOutlined';
 import AppBar from '@mui/material/AppBar';
 import Box from '@mui/material/Box';
@@ -15,9 +18,11 @@ import Drawer from '@mui/material/Drawer';
 import IconButton from '@mui/material/IconButton';
 import Menu from '@mui/material/Menu';
 import MenuItem from '@mui/material/MenuItem';
+import Popover from '@mui/material/Popover';
 import Snackbar from '@mui/material/Snackbar';
 import Tab from '@mui/material/Tab';
 import Tabs from '@mui/material/Tabs';
+import TextField from '@mui/material/TextField';
 import Toolbar from '@mui/material/Toolbar';
 import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
@@ -32,14 +37,22 @@ import { AddTaskDialog } from './components/AddTaskDialog';
 import { ChangePasswordDialog } from './components/ChangePasswordDialog';
 import { LoginPage } from './components/LoginPage';
 import { PropertyPanel } from './components/PropertyPanel';
+import { TaskFilterBar } from './components/TaskFilterBar';
 import { seedFields } from './data/seed';
 import { isDoneStatusValue } from './domain/completion';
 import { createTask, newId } from './domain/registry';
 import { createNextOccurrence, repeatOf, repeatToMinutes } from './domain/repeat';
-import { FIELD_IDS } from './domain/schema';
+import { FIELD_IDS, findField } from './domain/schema';
 import { makeTaskLabel } from './domain/taskLabel';
+import {
+  filterTasks,
+  sortTasks,
+  type SortDirection,
+  type TaskFilter,
+} from './domain/taskQuery';
 import type { FieldDef, FieldId, Task, TaskId } from './domain/types';
 import { buildTheme } from './theme';
+import { parseDateTime } from './utils/format';
 import { AllTasksView } from './views/AllTasksView';
 import { DependencyView } from './views/DependencyView';
 import { GanttView } from './views/GanttView';
@@ -53,6 +66,28 @@ type BootState = 'loading' | 'anonymous' | 'ready';
 type SaveState = 'idle' | 'saving' | 'saved' | 'error';
 
 const EMPTY_POSITIONS: Record<string, { x: number; y: number }> = {};
+
+/** 旧数据里没有“已取消”选项时补上，保存时会一起写回 */
+function withCancelledStatus(fields: FieldDef[]): FieldDef[] {
+  const status = fields.find((field) => field.id === FIELD_IDS.status);
+  if (!status) return fields;
+  const config = (status.config ?? {}) as {
+    options?: { id: string; label: string; color?: string }[];
+  };
+  const options = config.options ?? [];
+  if (options.some((option) => option.id === 'cancelled')) return fields;
+  return fields.map((field) =>
+    field.id === status.id
+      ? {
+          ...field,
+          config: {
+            ...config,
+            options: [...options, { id: 'cancelled', label: '已取消', color: 'error' }],
+          },
+        }
+      : field,
+  );
+}
 
 export default function App({ initialMode = 'light' }: AppProps) {
   const [mode, setMode] = useState<'light' | 'dark'>(initialMode);
@@ -69,6 +104,8 @@ export default function App({ initialMode = 'light' }: AppProps) {
   const lastSavedRef = useRef('');
 
   const [selectedId, setSelectedId] = useState<TaskId | null>(null);
+  const panelPushedRef = useRef(false);
+  const ignorePopRef = useRef(false);
   const [view, setView] = useState<ViewId>('list');
   const [addTaskOpen, setAddTaskOpen] = useState(false);
   const [deleteTargetId, setDeleteTargetId] = useState<TaskId | null>(null);
@@ -81,6 +118,9 @@ export default function App({ initialMode = 'light' }: AppProps) {
     FIELD_IDS.steps,
     FIELD_IDS.due,
   ]);
+  const [filters, setFilters] = useState<TaskFilter[]>([]);
+  const [sort, setSort] = useState<{ fieldId: string; direction: SortDirection } | null>(null);
+  const [filterAnchor, setFilterAnchor] = useState<HTMLElement | null>(null);
 
   const payload = useMemo(
     () => serializeState(fields, tasks, { nodePositions }),
@@ -89,6 +129,27 @@ export default function App({ initialMode = 'light' }: AppProps) {
 
   const selected = selectedId ? (tasks.find((task) => task.id === selectedId) ?? null) : null;
   const labelOf = makeTaskLabel(fields, tasks);
+
+  const filteredTasks = useMemo(() => filterTasks(tasks, fields, filters), [tasks, fields, filters]);
+  const viewTasks = useMemo(() => {
+    if (!sort) return filteredTasks;
+    const field = findField(fields, sort.fieldId);
+    return field ? sortTasks(filteredTasks, field, sort.direction) : filteredTasks;
+  }, [filteredTasks, fields, sort]);
+  const graphOrder = useMemo(() => {
+    if (sort) {
+      const field = findField(fields, sort.fieldId);
+      if (field) return sortTasks(filteredTasks, field, sort.direction).map((task) => task.id);
+    }
+    return [...filteredTasks]
+      .sort((a, b) => {
+        const left = parseDateTime(a.values[FIELD_IDS.start]);
+        const right = parseDateTime(b.values[FIELD_IDS.start]);
+        return (left?.getTime() ?? Number.POSITIVE_INFINITY) -
+          (right?.getTime() ?? Number.POSITIVE_INFINITY);
+      })
+      .map((task) => task.id);
+  }, [filteredTasks, fields, sort]);
 
   const loadState = async () => {
     const state = (await api.getState()) as ServerState;
@@ -102,12 +163,13 @@ export default function App({ initialMode = 'light' }: AppProps) {
       return;
     }
     const hydrated = hydrateState(state);
-    const nextFields = hydrated.fields.length > 0 ? hydrated.fields : seedFields;
+    const baseFields = hydrated.fields.length > 0 ? hydrated.fields : seedFields;
+    const nextFields = withCancelledStatus(baseFields);
     setFields(nextFields);
     setTasks(hydrated.tasks);
     setNodePositions(hydrated.preferences.nodePositions ?? EMPTY_POSITIONS);
     lastSavedRef.current = JSON.stringify(
-      serializeState(nextFields, hydrated.tasks, hydrated.preferences),
+      serializeState(baseFields, hydrated.tasks, hydrated.preferences),
     );
   };
 
@@ -147,6 +209,19 @@ export default function App({ initialMode = 'light' }: AppProps) {
     }, 700);
     return () => window.clearTimeout(timer);
   }, [payload, boot]);
+
+  useEffect(() => {
+    const onPopState = () => {
+      if (ignorePopRef.current) {
+        ignorePopRef.current = false;
+        return;
+      }
+      panelPushedRef.current = false;
+      setSelectedId(null);
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
 
   const handleAuthed = async (user: UserInfo) => {
     setUsername(user.username);
@@ -227,8 +302,24 @@ export default function App({ initialMode = 'light' }: AppProps) {
     setToast(`已删除「${label}」`);
   };
 
-  const openTask = (id: TaskId) => setSelectedId(id);
-  const closePanel = () => setSelectedId(null);
+  const openTask = (id: TaskId) => {
+    if (!selectedId) {
+      window.history.pushState(
+        { ...(window.history.state ?? {}), tsklistTaskPanel: true },
+        '',
+      );
+      panelPushedRef.current = true;
+    }
+    setSelectedId(id);
+  };
+  const closePanel = () => {
+    setSelectedId(null);
+    if (panelPushedRef.current) {
+      panelPushedRef.current = false;
+      ignorePopRef.current = true;
+      window.history.back();
+    }
+  };
 
   const savingLabel =
     saveState === 'saving' ? '保存中…' : saveState === 'saved' ? '已保存' : saveState === 'error' ? '保存失败' : '';
@@ -298,6 +389,87 @@ export default function App({ initialMode = 'light' }: AppProps) {
                 <Tab value="gantt" label="甘特图" sx={{ minHeight: 44 }} />
                 <Tab value="graph" label="依赖图" sx={{ minHeight: 44 }} />
               </Tabs>
+              <Box
+                sx={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: 1,
+                  flexWrap: 'wrap',
+                  px: { xs: 1.5, sm: 2 },
+                  py: 0.75,
+                  borderTop: 1,
+                  borderColor: 'md.outlineVariant',
+                  bgcolor: 'background.paper',
+                }}
+              >
+                <Button
+                  size="small"
+                  startIcon={<FilterAltOutlinedIcon />}
+                  aria-label="筛选"
+                  onClick={(event) => setFilterAnchor(event.currentTarget)}
+                  sx={{ minWidth: 0 }}
+                >
+                  筛选{filters.length > 0 ? ` (${filters.length})` : ''}
+                </Button>
+                <TextField
+                  select
+                  size="small"
+                  label="排序"
+                  value={sort?.fieldId ?? ''}
+                  onChange={(event) => {
+                    const fieldId = event.target.value;
+                    setSort(fieldId ? { fieldId, direction: sort?.direction ?? 'asc' } : null);
+                  }}
+                  sx={{ minWidth: { xs: 112, sm: 132 } }}
+                >
+                  <MenuItem value="">默认</MenuItem>
+                  {fields
+                    .filter((field) => !field.hidden)
+                    .sort((a, b) => a.order - b.order)
+                    .map((field) => (
+                      <MenuItem key={field.id} value={field.id}>
+                        {field.label}
+                      </MenuItem>
+                    ))}
+                </TextField>
+                {sort && (
+                  <IconButton
+                    size="small"
+                    aria-label="切换排序方向"
+                    onClick={() =>
+                      setSort((previous) =>
+                        previous
+                          ? {
+                              ...previous,
+                              direction: previous.direction === 'asc' ? 'desc' : 'asc',
+                            }
+                          : previous,
+                      )
+                    }
+                  >
+                    {sort.direction === 'asc' ? (
+                      <ArrowUpwardIcon fontSize="small" />
+                    ) : (
+                      <ArrowDownwardIcon fontSize="small" />
+                    )}
+                  </IconButton>
+                )}
+                {filters.length > 0 && (
+                  <Button size="small" onClick={() => setFilters([])}>
+                    清除筛选
+                  </Button>
+                )}
+                <Popover
+                  open={Boolean(filterAnchor)}
+                  anchorEl={filterAnchor}
+                  onClose={() => setFilterAnchor(null)}
+                  anchorOrigin={{ vertical: 'bottom', horizontal: 'left' }}
+                >
+                  <Box sx={{ width: { xs: '94vw', sm: 620 }, maxWidth: '100vw' }}>
+                    <TaskFilterBar fields={fields} filters={filters} onChange={setFilters} />
+                  </Box>
+                </Popover>
+              </Box>
             </AppBar>
 
             <Box
@@ -316,7 +488,8 @@ export default function App({ initialMode = 'light' }: AppProps) {
               <Box sx={{ width: '100%', maxWidth: view === 'graph' ? 1400 : 1100, minWidth: 0 }}>
                 {view === 'list' && (
                   <AllTasksView
-                    tasks={tasks}
+                    tasks={viewTasks}
+                    totalCount={tasks.length}
                     fields={fields}
                     columns={columns}
                     labelOf={labelOf}
@@ -327,7 +500,7 @@ export default function App({ initialMode = 'light' }: AppProps) {
                 )}
                 {view === 'gantt' && (
                   <GanttView
-                    tasks={tasks}
+                    tasks={viewTasks}
                     fields={fields}
                     labelOf={labelOf}
                     onOpenTask={openTask}
@@ -338,7 +511,7 @@ export default function App({ initialMode = 'light' }: AppProps) {
                 )}
                 {view === 'graph' && (
                   <DependencyView
-                    tasks={tasks}
+                    tasks={filteredTasks}
                     fields={fields}
                     labelOf={labelOf}
                     onOpenTask={openTask}
@@ -346,6 +519,7 @@ export default function App({ initialMode = 'light' }: AppProps) {
                     onNotify={notify}
                     nodePositions={nodePositions}
                     onNodePositionsChange={setNodePositions}
+                    taskOrder={graphOrder}
                   />
                 )}
               </Box>

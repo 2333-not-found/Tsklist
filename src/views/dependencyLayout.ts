@@ -184,6 +184,8 @@ export function layoutDependencies(
   ids: string[],
   edges: DependencyEdge[],
   metrics: NodeMetrics = DEFAULT_METRICS,
+  rank?: Map<string, number>,
+  levelFloor?: Map<string, number>,
 ): DependencyLayout {
   const nodeWidth = metrics.width;
   const nodeHeight = metrics.height;
@@ -242,6 +244,19 @@ export function layoutDependencies(
     return false;
   });
 
+  if (levelFloor) {
+    // 默认把开始时间也投影到横轴：独立任务不会全部挤在最左列。
+    for (const id of ids) {
+      level.set(id, Math.max(level.get(id) ?? 0, levelFloor.get(id) ?? 0));
+    }
+    // 抬高某列之后，后置任务至少要比前置再右一列。
+    for (const id of order) {
+      for (const next of outgoing.get(id) ?? []) {
+        level.set(next, Math.max(level.get(next) ?? 0, (level.get(id) ?? 0) + 1));
+      }
+    }
+  }
+
   // 跨多层的边插入虚拟节点：排序时和真实节点一起参与，避免长线穿过别的节点/连线
   const dummyLevel = new Map<string, number>();
   const augmented: DependencyEdge[] = [];
@@ -279,6 +294,21 @@ export function layoutDependencies(
     [...grouped.entries()].sort((a, b) => a[0] - b[0]).map(([, group]) => group),
     augmented,
   );
+
+  if (rank) {
+    // 排序只调整“真实节点”在层内的上下位置，虚拟节点保留占位。
+    ordered.forEach((group) => {
+      const slots = group
+        .map((id, index) => (dummyLevel.has(id) ? -1 : index))
+        .filter((index) => index >= 0);
+      const sorted = slots
+        .map((index) => group[index])
+        .sort((a, b) => (rank.get(a) ?? Number.POSITIVE_INFINITY) - (rank.get(b) ?? Number.POSITIVE_INFINITY));
+      slots.forEach((slot, index) => {
+        group[slot] = sorted[index];
+      });
+    });
+  }
 
   const maxRows = ordered.reduce((max, group) => Math.max(max, group.length), 0);
   const height =

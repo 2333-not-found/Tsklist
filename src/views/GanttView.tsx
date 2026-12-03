@@ -779,7 +779,7 @@ function DesktopGanttView({
         <Box>
           <Box sx={{ px: { xs: 2, sm: 3 }, py: 1.25, bgcolor: 'md.surfaceContainer' }}>
             <Typography variant="caption" color="text.secondary">
-              未排期 · 拖到上方时间轴：只记录落点一侧的日期，缺失的一侧会淡出提示
+              未排期
             </Typography>
           </Box>
           {unscheduled.map(({ task }) => {

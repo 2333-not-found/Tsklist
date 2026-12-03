@@ -11,6 +11,7 @@ import ToggleButton from '@mui/material/ToggleButton';
 import ToggleButtonGroup from '@mui/material/ToggleButtonGroup';
 import Tooltip from '@mui/material/Tooltip';
 import Typography from '@mui/material/Typography';
+import useMediaQuery from '@mui/material/useMediaQuery';
 import { alpha, useTheme } from '@mui/material/styles';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import type { DragEvent as ReactDragEvent, PointerEvent as ReactPointerEvent } from 'react';
@@ -23,6 +24,7 @@ import type { SelectOption } from '../fieldTypes/choice';
 import { stepStats } from '../fieldTypes/steps';
 import { parseDateTime, shortDate, toDateTimeInput } from '../utils/format';
 import { scheduleTask } from './ganttSchedule';
+import { MobileGanttView } from './MobileGanttView';
 import { colorForStatus, statusOptionsOf } from './status';
 
 export type GanttScale = 'day' | 'week' | 'month';
@@ -145,7 +147,7 @@ function buildUnits(
  * - 点时间条打开属性面板，拖条身移动整个任务，拖两端改开始/截止
  * - 未排期任务可拖进时间轴，默认 5 天，尊重已有的开始/截止时间
  */
-export function GanttView({
+function DesktopGanttView({
   tasks,
   fields,
   labelOf,
@@ -485,7 +487,7 @@ export function GanttView({
           >
             <Box
               sx={{
-                width: { xs: 140, sm: LABEL_WIDTH },
+                width: LABEL_WIDTH,
                 flexShrink: 0,
                 position: 'sticky',
                 left: 0,
@@ -628,7 +630,7 @@ export function GanttView({
               >
                 <Box
                   sx={{
-                    width: { xs: 140, sm: LABEL_WIDTH },
+                    width: LABEL_WIDTH,
                     flexShrink: 0,
                     position: 'sticky',
                     left: 0,
@@ -741,7 +743,7 @@ export function GanttView({
             <Box sx={{ display: 'flex', borderBottom: 1, borderColor: 'divider' }}>
               <Box
                 sx={{
-                  width: { xs: 140, sm: LABEL_WIDTH },
+                  width: LABEL_WIDTH,
                   flexShrink: 0,
                   px: 2,
                   py: 3,
@@ -1119,4 +1121,21 @@ function GanttBar({
       )}
     </Box>
   );
+}
+
+/** 移动端改用月历 / 周时间轴 / 日时间轴，避免横向滚动时间线 */
+export function GanttView(props: GanttViewProps) {
+  const theme = useTheme();
+  const isMobile = useMediaQuery(theme.breakpoints.down('sm'));
+  if (isMobile) {
+    return (
+      <MobileGanttView
+        tasks={props.tasks}
+        fields={props.fields}
+        labelOf={props.labelOf}
+        onOpenTask={props.onOpenTask}
+      />
+    );
+  }
+  return <DesktopGanttView {...props} />;
 }

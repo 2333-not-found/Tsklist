@@ -159,6 +159,8 @@ COOKIE_SECURE=0
 - 依赖图节点位置存 `preferences.nodePositions`；甘特图行顺序就是 `tasks` 数组顺序。
 - 甘特图支持"自动 / 固定跨度"：固定跨度会把整个跨度缩放到可视宽度；只有 start 或只有 due
   的任务用渐隐开放端表示，拖入时间轴时只写落点一侧的日期，不再补默认 5 天。
+- 移动端甘特图不再横向滚动，而是切成月历 / 周时间轴 / 日时间轴三套布局
+  （`src/views/MobileGanttView.tsx`）；桌面端仍是横向时间线，两者共用同一份任务和打开面板的逻辑。
 - `FieldTypeDef` 的扩展点在 `src/fieldTypes/index.ts` 注册；`inline: true` 的类型常驻编辑。
 - 移动端页面禁止横向滚动，甘特图/依赖图只在自身容器里滚动；容器要有 `minWidth: 0`。
 - UI 测试 mock `src/api/client`（见 `src/test/fixtures.ts`），不要真连后端。
